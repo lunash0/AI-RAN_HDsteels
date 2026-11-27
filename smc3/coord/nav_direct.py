@@ -25,7 +25,7 @@ class DirectNav:
         self.log = log or (lambda *a: None)
         self._ctx = Context()
         rclpy.init(context=self._ctx, domain_id=self.domain)
-        self._node = Node(f's3_coord_nav_{self.domain}', context=self._ctx)
+        self._node = Node(f's3dj_coord_nav_{self.domain}', context=self._ctx)
         self._ac = ActionClient(self._node, NavigateToPose, 'navigate_to_pose')
         self._ex = SingleThreadedExecutor(context=self._ctx)
         self._ex.add_node(self._node)

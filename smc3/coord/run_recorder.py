@@ -1,6 +1,6 @@
 """시나리오 3 회차 기록 (2026-11-10) -- 시험 1회(④ 시작 ~ 정지)마다 로그를 한 폴더에 모은다.
 
-  저장 위치 (smc3)  /home/s3/runs/YYYYMMDD/run_NN_HHMMSS/   (컨테이너 안 /runs, KST 날짜·시각, NN = 그날 몇 번째)
+  저장 위치 (smc3)  /home/s3dj/runs/YYYYMMDD/run_NN_HHMMSS/   (컨테이너 안 /runs, KST 날짜·시각, NN = 그날 몇 번째)
     run.json               요약: 시작·끝(KST + 유닉스 초), 인계 시도·성공, 파일별 줄 수·수집 결과
     2-1_robot_<n>.log      로봇 추적 프로그램 로그(그 구간, 원본 줄)        <- 정지 때 ssh 로 로봇에서 잘라 받음
     2-2_ros_<n>.jsonl      /amcl_pose, /odom(10 Hz), /cmd_vel, /cmd_vel_nav  <- 회차 동안 ROS 도메인 31/32 구독
@@ -193,7 +193,7 @@ class TopicRecorder:
         self._f = open(self.path, 'a', encoding='utf-8')
         self._ctx = Context()
         rclpy.init(context=self._ctx, domain_id=self.domain)
-        self._node = Node(f's3_rec_{self.domain}', context=self._ctx)
+        self._node = Node(f's3dj_rec_{self.domain}', context=self._ctx)
         qos = QoSProfile(depth=50, reliability=ReliabilityPolicy.BEST_EFFORT)   # 신뢰/비신뢰 발행자 모두와 연결됨
         self._node.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self._on_amcl, qos)
         self._node.create_subscription(Odometry, '/odom', self._on_odom, qos)
@@ -581,7 +581,7 @@ class RunRecorder:
         h = run['handoffs']
         bad = [k for k, v in run['files'].items() if not v.get('ok')]
         self.log('run', f"회차 #{run['number']} 저장됨 ({run['duration_s']} s, 인계 {h['attempts']}회·성공 {h['ok']}회) "
-                        f"/home/s3/runs/{run['id']}" + (f" — 일부 실패: {', '.join(bad)}" if bad else ''))
+                        f"/home/s3dj/runs/{run['id']}" + (f" — 일부 실패: {', '.join(bad)}" if bad else ''))
 
     # --------------------------------------------------------- 다시 수집 / 복구 / 내려받기
     def load(self, run_id):

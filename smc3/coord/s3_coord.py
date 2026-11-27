@@ -1,5 +1,18 @@
 #!/usr/bin/env python3
-"""시나리오 3 판정 프로그램 (s3_coord) -- 두 로봇 담당 영역 인계.
+"""당진(현대제철) 시나리오 3 판정 프로그램 (s3dj_coord, :8191) -- 두 로봇 층간 문 인계.
+
+DJ 2026-11-27: 판교 s3_coord(AI-RAN_humanoid 7b1d8d1)를 복사해 당진용으로 바꾼 것. 판교 원본은 그대로 둔다.
+  층 / 지도 : 로봇마다 자기 WMC·자기 지도 (2층 1124 = :8082, 3층 1116 = :8081). 위치 비교는 각 로봇 지도 안에서만.
+  WMC 이름  : 구역 'S3 <n> 영역'(순찰) · 'S3 <n> 문'(문틀 -> 문 밖, 감속 100 %) · 스테이션 'S3 <n> 문앞'(대기 자리·방향)
+  인계      : 추적 중 사람이 자기 층 문 구역 안 door_hold_s, 또는 문 근처에서 보이다 door_lost_s 안 보임
+              -> 넘긴 로봇 patrol, 받은 로봇 go_door(자기 층 문앞, Nav2) -> wait_door(도착 후 door_wait_s)
+              -> 사람을 보면 track (= 성공). 넘긴 로봇이 자기 영역에서 다시 보면 되찾음 (= 실패)
+  문앞 정지 : 추적 중 로봇이 문앞 door_stop_m 안이거나, 문앞보다 문에 가까운 곳에서 문 쪽으로 가려 하면
+              답장 no_forward=true (로봇은 전진만 멈추고 회전으로 계속 바라봄)
+  Nav2      : 1116 = 판교처럼 DDS 도메인 직접(nav_direct), 1124 = domain 을 비워 그 WMC 의 /api/nav/goal (rmw_zenoh)
+아래는 판교 원본 설명 (acquire = 당진에서는 go_door/wait_door 로 바뀜).
+
+시나리오 3 판정 프로그램 (s3_coord) -- 두 로봇 담당 영역 인계.
 
   WMC       : 2026-10-16 부터 선배 WMC(:8080 = 1091, :8081 = 1116)와 같은 Nav2 스택을 쓴다. 시나리오 3 은 그 WMC 의
               흐름/미션에서 스킬 'S3 두 로봇 영역 인계'(command, hold_base 끔)로 시작·정지한다(POST /s3/control).
@@ -102,6 +115,17 @@ DEFAULT_PARAMS = {
     'jump_rad': 1.0,              # ... 또는 이만큼 돌고, 일치도가 loc_min 아래면 '위치 튐'
     'reloc_max_move_m': 0.6,      # 튐 복구 뒤 자동맞춤 결과를 받아들이는 최대 보정 (그 이상이면 버린다)
     'reloc_max_turn_deg': 30.0,
+    # DJ 2026-11-27 당진 층간 문 인계 (docs/DJ-S3_결정사항.md)
+    'door_hold_s': 1.0,           # 사람 추정 위치가 문 구역 안에 이만큼 있으면 인계
+    'door_near_m': 1.5,           # 문 구역에서 이 거리 안이면 '문 근처'
+    'door_lost_s': 2.0,           # 문 근처에서 마지막으로 보이고 이만큼 안 보이면 인계
+    'door_go_timeout_s': 90.0,    # 받은 로봇이 문앞까지 가는 상한 (넘으면 실패)
+    'door_wait_s': 20.0,          # 받은 로봇이 문앞 도착 후 기다리는 시간 (넘으면 실패)
+    'door_arrive_m': 0.5,         # 문앞 스테이션에서 이 거리 안 = 도착
+    'door_stop_m': 0.5,           # 추적 중 문앞 스테이션 이 거리 안이면 전진 금지
+    'door_step_m': 0.2,           # 전진 금지 판단: 이만큼 앞으로 가면 문에 더 가까워지는지
+    'door_regoal_s': 3.0,         # go_door 목표가 끝났는데 도착 못 했으면 이 간격으로 다시 보냄
+    'reclaim_margin_m': 0.2,      # 넘긴 로봇이 되찾으려면 사람이 자기 영역 안으로 이만큼 들어와야 함
 }
 DONE_NAV = ('idle', 'succeeded', 'canceled', 'failed')
 
@@ -295,6 +319,32 @@ def pick_area(zones, base):
     return (on[0] if on else None), on, saved
 
 
+def pick_station(stations, name):
+    """DJ: the WMC station whose name is `name` (spaces ignored) -> (x, y, yaw) or None."""
+    def norm(t):
+        return ''.join((t or '').split())
+    for s in stations or ():
+        if norm(s.get('name')) == norm(name) and s.get('x') is not None and s.get('y') is not None:
+            return (float(s['x']), float(s['y']), float(s.get('yaw') or 0.0))
+    return None
+
+
+def door_no_forward(pose, door, stop, p):
+    """DJ: True = the tracking robot must not drive forward (door limit).
+    Inside door_stop_m of the door station, or already closer to the door than the station is and a step
+    forward would bring it closer still. Turning is always allowed, and driving away from the door is too."""
+    if pose is None or not door:
+        return False
+    x, y, yaw = pose
+    if stop is not None and math.hypot(x - stop[0], y - stop[1]) <= p['door_stop_m']:
+        return True
+    d_now = -depth_inside(x, y, door)                      # distance to the door polygon (<0 inside)
+    limit = -depth_inside(stop[0], stop[1], door) if stop is not None else p['door_near_m']
+    s = p['door_step_m']
+    d_next = -depth_inside(x + s * math.cos(yaw), y + s * math.sin(yaw), door)
+    return d_now <= limit and d_next < d_now
+
+
 def base_to_map(pose, bx, by):
     x, y, yaw = pose
     c, s = math.cos(yaw), math.sin(yaw)
@@ -323,9 +373,24 @@ def inside_toward(pt, poly, target=None):
 
 # ----------------------------------------------------------------- decision (pure, testable)
 class Brain:
-    """Who tracks the person. Inputs are plain values; no I/O."""
+    """Who tracks the person (DJ 당진 2026-11-27: two floors, hand-over through each floor's door).
 
-    MODES = ('idle', 'patrol', 'acquire', 'track', 'hold')
+    Each robot has its OWN map (2층 1124, 3층 1116). Positions are only ever compared inside one robot's map:
+      views[n]['area']      patrol area polygon      (WMC zone 'S3 <n> 영역')
+      views[n]['door']      door polygon             (WMC zone 'S3 <n> 문' -- door frame -> corridor side)
+      views[n]['door_stop'] (x, y, yaw) or None       (WMC station 'S3 <n> 문앞' -- inside the area, facing the door)
+    Modes: idle | patrol | track | go_door | wait_door | hold
+      track      the owner follows the person (base_scanner drives; forward is blocked near the door -- Coordinator)
+      hand-over  the owner's person estimate is inside its door polygon for door_hold_s, OR it was last seen within
+                 door_near_m of the door and has not been seen for door_lost_s -> the owner patrols, the other
+                 robot becomes the owner in go_door
+      go_door    Nav2 to its own door_stop (at most door_go_timeout_s); arrives -> wait_door (at most door_wait_s)
+      go_door / wait_door + the robot itself sees a person in its area or near its door -> track (= hand-over success)
+      the robot that handed over sees the person inside its own area again before the receiver tracks
+                 -> it takes the person back (track), the receiver patrols, the hand-over counts as failed
+    """
+
+    MODES = ('idle', 'patrol', 'track', 'go_door', 'wait_door', 'hold')
 
     def __init__(self, names, params, log=None):
         self.names = list(names)
@@ -333,24 +398,24 @@ class Brain:
         self.log = log or (lambda kind, detail: None)
         self.running = False
         self.owner = None
-        self.est = None                 # person map (x, y)
+        self.est = None                 # person (x, y) in est_frame's map
         self.est_t = None
+        self.est_frame = None           # robot name whose map est is in
         self.modes = {n: 'idle' for n in self.names}
         self.mode_since = {n: 0.0 for n in self.names}
         self.last_locked = {n: None for n in self.names}
         self.ok_since = {n: None for n in self.names}
         self.why = {n: '' for n in self.names}
-        self.cross_since = None
+        self.door_since = None          # owner's person estimate inside its door polygon since
+        self.near_door_t = None         # last time the owner saw the person within door_near_m of its door
         self.handoffs = 0               # 인계 시도 (handoff 이벤트 수)
-        self.handoffs_ok = 0            # 11-08 인계 성공: 받은 로봇이 다음 인계·해제·정지 전에 track 시작
-        self.ho_pending = None          # (받은 로봇, 인계 번호, 시각) 결과 기다리는 인계
-        # 11-08: 받은 로봇의 다음 /s3/report 답장 1개에만 붙는 HTTP 상태 문구 (Wireshark Info 에 보임)
-        #        'S3-ACQUIRE #N' 인계 시도, 'S3-TRACK #N' 인계 성공, 'S3-FAIL #N' 인계 실패
-        self.tags = {n: [] for n in self.names}
-        self.acq_note = {n: '' for n in self.names}   # 10-20: 'moving 3.1 m' / 'arrived, looking' (page)
+        self.handoffs_ok = 0            # 인계 성공: 받은 로봇이 제한 시간 안에 track
+        # 결과 기다리는 인계 {'to', 'from', 'n', 't', 'arrived_t'}
+        self.ho_pending = None
+        self.tags = {n: [] for n in self.names}       # 다음 /s3/report 답장의 HTTP 상태 문구 (Wireshark)
+        self.door_note = {n: '' for n in self.names}  # 화면: '문앞으로 이동 6.2 m' / '문앞 대기 12/20 s'
 
     def reset_handoffs(self):
-        """11-15: 판정 화면 [인계 횟수 초기화] -- 인계 시도·성공 누적 수를 0 으로 (회차 기록 run.json 은 이벤트로 따로 셈)"""
         old = (self.handoffs, self.handoffs_ok)
         self.handoffs, self.handoffs_ok, self.ho_pending = 0, 0, None
         return old
@@ -360,27 +425,30 @@ class Brain:
             self.log('mode', f'{n}: {self.modes[n]} -> {mode}' + (f' ({why})' if why else ''))
             self.modes[n] = mode
             self.mode_since[n] = now
-            if mode == 'track' and self.ho_pending and self.ho_pending[0] == n:
+            if mode == 'track' and self.ho_pending and self.ho_pending['to'] == n:
                 self.handoffs_ok += 1
-                self.tags[n].append(f'S3-TRACK #{self.ho_pending[1]}')
-                self.log('handoff_ok', f'#{self.ho_pending[1]} {n} found the handed-over person '
-                                       f'{now - self.ho_pending[2]:.1f} s after the handover')
+                self.tags[n].append(f'S3-TRACK #{self.ho_pending["n"]}')
+                self.log('handoff_ok', f'#{self.ho_pending["n"]} {n} found the handed-over person '
+                                       f'{now - self.ho_pending["t"]:.1f} s after the handover')
                 self.ho_pending = None
+        if mode not in ('go_door', 'wait_door'):
+            self.door_note[n] = ''
 
     def _ho_fail(self, why):
         if self.ho_pending:
-            self.log('handoff_fail', f'#{self.ho_pending[1]} {self.ho_pending[0]}: {why}')
-            self.tags[self.ho_pending[0]].append(f'S3-FAIL #{self.ho_pending[1]}')
+            self.log('handoff_fail', f'#{self.ho_pending["n"]} {self.ho_pending["to"]}: {why}')
+            self.tags[self.ho_pending['to']].append(f'S3-FAIL #{self.ho_pending["n"]}')
             self.ho_pending = None
 
-    def _assign(self, n, pt, sees, now, why, handover=False):
-        """Give the person to robot n. A handover (10-20) always starts with acquire: the robot drives to the
-        hand-over point even if it already sees the person, and tracks only once it has arrived."""
-        if self.ho_pending and self.ho_pending[0] != n:
+    def _track(self, n, pt, now, why):
+        """Robot n tracks the person it sees at pt (its own map). Everybody else patrols (unless holding)."""
+        if self.ho_pending and self.ho_pending['to'] != n:
             self._ho_fail(f'{n} became the owner instead')
-        self.owner, self.est, self.est_t = n, pt, now
-        self.cross_since = None
-        self._set(n, 'track' if (sees and not handover) else 'acquire', now, why)
+        self.owner = n
+        self.est, self.est_t, self.est_frame = pt, now, n
+        self.door_since = None
+        self.near_door_t = None
+        self._set(n, 'track', now, why)
         for o in self.names:
             if o != n and self.modes[o] != 'hold':
                 self._set(o, 'patrol', now)
@@ -388,51 +456,67 @@ class Brain:
     def _release(self, now, why, to='patrol'):
         self.log('release', f'{self.owner}: {why}')
         o = self.owner
-        # 11-08: a release of the receiver (e.g. localisation dipped for 1 s) does NOT end the handover;
-        # it still counts as a success if the same robot tracks within acquire_timeout_s
-        self.owner, self.cross_since = None, None
+        # a release of the receiver (e.g. localisation dipped) does NOT end the hand-over by itself;
+        # it still counts as a success if that robot tracks before the hand-over times out
+        self.owner, self.est, self.est_t, self.est_frame = None, None, None, None
+        self.door_since, self.near_door_t = None, None
         if o:
             self._set(o, to, now, why)
 
-    def area_of(self, pt, areas, margin=0.0):
-        best, best_d = None, None
-        for n, poly in areas.items():
-            if not poly:
-                continue
-            d = depth_inside(pt[0], pt[1], poly)
-            if d >= margin and (best_d is None or d > best_d):
-                best, best_d = n, d
-        return best
+    @staticmethod
+    def _inside(pt, poly, margin=0.0):
+        return bool(poly) and depth_inside(pt[0], pt[1], poly) >= margin
+
+    @staticmethod
+    def _near(pt, poly, d):
+        return bool(poly) and depth_inside(pt[0], pt[1], poly) >= -d
+
+    def _relevant(self, v, pt):
+        """A sighting this robot may react to: inside its patrol area, or near its door."""
+        return self._inside(pt, v.get('area')) or self._near(pt, v.get('door'), self.p['door_near_m'])
+
+    def _handover(self, o, now, why):
+        """Owner o's person left through o's door -> the other robot goes to its own door."""
+        others = [n for n in self.names if n != o]
+        to = others[0] if others else None
+        self.handoffs += 1
+        self.log('handoff', f'#{self.handoffs} {o} -> {to}: {why}')
+        self._ho_fail('next handover before it tracked')
+        self.owner, self.est, self.est_t, self.est_frame = None, None, None, None
+        self.door_since, self.near_door_t = None, None
+        self._set(o, 'patrol', now, f'handed over to {to} ({why})')
+        if to is None:
+            return
+        self.ho_pending = {'to': to, 'from': o, 'n': self.handoffs, 't': now, 'arrived_t': None}
+        self.tags[to].append(f'S3-ACQUIRE #{self.handoffs}')
+        self.owner = to
+        self._set(to, 'go_door', now, f'handover from {o}: go to the door')
 
     def step(self, now, views):
-        """views[name] = {'available': bool, 'area': [[x,y]..] | None,
-                          'locked_map': (x,y)|None, 'seen_map': [(x,y),..]}"""
+        """views[name] = {'available', 'why', 'locked', 'area', 'door', 'door_stop', 'pose',
+                          'locked_map': (x,y)|None, 'seen_map': [(x,y),..]}   (all in that robot's own map)"""
         p = self.p
         if not self.running:
             self._ho_fail('scenario stopped')
-            self.owner, self.est, self.cross_since = None, None, None
+            self.owner, self.est, self.est_t, self.est_frame = None, None, None, None
+            self.door_since, self.near_door_t = None, None
             for n in self.names:
                 self._set(n, 'idle', now)
                 self.ok_since[n] = None
             return
-        if self.ho_pending and now - self.ho_pending[2] > p['acquire_timeout_s']:
-            self._ho_fail(f'not tracked within {p["acquire_timeout_s"]:.0f} s of the handover')
-        areas = {n: v.get('area') for n, v in views.items()}
         for n, v in views.items():
             if v.get('locked_map') is not None or v.get('locked'):
                 self.last_locked[n] = now
-        sightings = []                                     # (seer, pt, locked?)
+        seen = {n: [] for n in self.names}                 # n -> [(pt, locked?)] in n's own map, locked first
         for n, v in views.items():
             if not v.get('available'):
                 continue
             if v.get('locked_map') is not None:
-                sightings.append((n, tuple(v['locked_map']), True))
+                seen[n].append((tuple(v['locked_map']), True))
             for pt in v.get('seen_map') or ():
-                sightings.append((n, tuple(pt), False))
-        sightings.sort(key=lambda s: not s[2])             # locked first
+                seen[n].append((tuple(pt), False))
 
-        # health (2026-10-16): an untrusted robot HOLDS still instead of being sent back to patrol and
-        # re-assigned every few seconds (that flapping handed the wheels to Nav2 and base_scanner in turn).
+        # health (판교 그대로): an untrusted robot HOLDS still; an owner locked on the person keeps tracking
         for n in self.names:
             v = views[n]
             if v.get('available'):
@@ -453,86 +537,114 @@ class Brain:
             elif self.modes[n] != 'hold':
                 self._set(n, 'hold', now, self.why[n])
 
-        o = self.owner
+        # ---- pending hand-over: time limits (이동 상한 / 문앞 도착 후 대기)
+        ho = self.ho_pending
+        if ho:
+            r = ho['to']
+            if ho['arrived_t'] is None and now - ho['t'] > p['door_go_timeout_s']:
+                self._ho_fail(f'did not reach the door in {p["door_go_timeout_s"]:.0f} s')
+                if self.owner == r and self.modes[r] in ('go_door', 'wait_door'):
+                    self._release(now, 'did not reach the door in time')
+            elif ho['arrived_t'] is not None and now - ho['arrived_t'] > p['door_wait_s']:
+                self._ho_fail(f'not found within {p["door_wait_s"]:.0f} s at the door')
+                if self.owner == r and self.modes[r] in ('go_door', 'wait_door'):
+                    self._release(now, f'nobody came through the door in {p["door_wait_s"]:.0f} s')
 
+        # ---- the robot that handed over sees the person back on its own floor -> takes it back (실패 기록)
+        ho = self.ho_pending
+        if ho and self.modes.get(ho['from']) == 'patrol':
+            f, vf = ho['from'], views[ho['from']]
+            back = [pt for pt, _ in seen[f] if self._inside(pt, vf.get('area'), p['reclaim_margin_m'])]
+            if back:
+                self._ho_fail(f'the person came back to {f}\'s floor')
+                if self.owner == ho['to'] and self.modes[ho['to']] in ('go_door', 'wait_door'):
+                    self._release(now, f'the person came back to {f}\'s floor')
+                self._track(f, back[0], now, f'{f} sees the person back in its area')
+                return
+
+        o = self.owner
         if o is None:
-            for seer, pt, _ in sightings:
-                a = self.area_of(pt, areas)
-                if a and views[a].get('available'):
-                    sees = (seer == a)
-                    self._assign(a, pt, sees, now, f'{seer} saw a person in the {a} area at '
-                                                   f'({pt[0]:.2f}, {pt[1]:.2f})')
-                    self.log('assign', f'owner {a} ({"tracking" if sees else "going to the person"})')
+            # first sighting: a robot that sees a person inside its OWN area tracks it
+            for n in self.names:
+                if self.modes[n] == 'hold':
+                    continue
+                own = [pt for pt, _ in seen[n] if self._inside(pt, views[n].get('area'))]
+                if own:
+                    self._track(n, own[0], now, f'saw a person in its area at ({own[0][0]:.2f}, {own[0][1]:.2f})')
+                    self.log('assign', f'owner {n} (tracking)')
                     return
             return
 
         mode = self.modes[o]
-        # ---- update the person estimate
-        if mode == 'track':
-            own = [pt for s, pt, lk in sightings if s == o and lk]
-            if own:
-                self.est, self.est_t = own[0], now
-        if (self.est_t is None or now - self.est_t > 0.3) and self.est is not None:
-            near = [(math.hypot(pt[0] - self.est[0], pt[1] - self.est[1]), pt, s)
-                    for s, pt, _ in sightings]
-            near = [x for x in near if x[0] <= p['est_update_m']]
-            if near:
-                near.sort(key=lambda x: x[0])
-                self.est, self.est_t = near[0][1], now
-        for n in self.names:
-            if n != o or mode != 'acquire':
-                self.acq_note[n] = ''
-        if mode == 'acquire' and self.est is not None:
-            mine = [pt for s, pt, _ in sightings if s == o
-                    and math.hypot(pt[0] - self.est[0], pt[1] - self.est[1]) <= p['acquire_match_m']]
-            pose = views[o].get('pose')
-            dist = None if pose is None else math.hypot(pose[0] - self.est[0], pose[1] - self.est[1])
-            arrived = dist is not None and dist <= p['acquire_arrive_m']
-            self.acq_note[o] = ('no pose' if dist is None else
-                                (f'arrived ({dist:.1f} m), ' + ('person seen' if mine else 'looking'))
-                                if arrived else f'moving to the hand-over point ({dist:.1f} m)')
-            if mine and arrived:                       # 10-20: track only after arriving
-                self.est, self.est_t = mine[0], now
-                self._set(o, 'track', now, f'arrived ({dist:.1f} m) and found the handed-over person')
-                self.acq_note[o] = ''
-                mode = 'track'
+        v = views[o]
 
-        # ---- handoff
-        if self.est is not None and self.est_t is not None and now - self.est_t <= 2.0:
-            a = self.area_of(self.est, areas, p['handoff_margin_m'])
-            if a and a != o and views[a].get('available'):
-                if self.cross_since is None:
-                    self.cross_since = now
-                if now - self.cross_since >= p['handoff_hold_s']:
-                    sees = any(s == a and math.hypot(pt[0] - self.est[0], pt[1] - self.est[1])
-                               <= p['acquire_match_m'] for s, pt, _ in sightings)
-                    self._ho_fail('next handover before it tracked')
-                    self.handoffs += 1
-                    self.log('handoff', f'#{self.handoffs} {o} -> {a}: person at '
-                                        f'({self.est[0]:.2f}, {self.est[1]:.2f}) is in the {a} area')
-                    self._set(o, 'patrol', now, f'handed over to {a}')
-                    self.ho_pending = (a, self.handoffs, now)
-                    self.tags[a].append(f'S3-ACQUIRE #{self.handoffs}')
-                    self._assign(a, self.est, sees, now, f'handover from {o}', handover=True)
-                    return
-            else:
-                self.cross_since = None
+        # ---- receiver on its way / waiting: the first person it sees near its door or in its area -> track
+        if mode in ('go_door', 'wait_door'):
+            mine = [pt for pt, _ in seen[o] if self._relevant(v, pt)]
+            if mine:
+                self._track(o, mine[0], now, ('saw the person while going to the door' if mode == 'go_door'
+                                              else 'saw the person at the door'))
+                return
+            ho = self.ho_pending
+            ds, pose = v.get('door_stop'), v.get('pose')
+            dist = None if ds is None or pose is None else math.hypot(pose[0] - ds[0], pose[1] - ds[1])
+            if mode == 'go_door':
+                if v.get('arrived') or (dist is not None and dist <= p['door_arrive_m']):
+                    if ho and ho['to'] == o and ho['arrived_t'] is None:
+                        ho['arrived_t'] = now
+                    self._set(o, 'wait_door', now, 'arrived at the door' + (f' ({dist:.2f} m)' if dist is not None else ''))
+                else:
+                    self.door_note[o] = ('문앞 스테이션 없음' if ds is None else
+                                         f'문앞으로 이동 {dist:.1f} m' if dist is not None else '문앞으로 이동')
+            if self.modes[o] == 'wait_door':
+                t0 = (ho or {}).get('arrived_t') or self.mode_since[o]
+                self.door_note[o] = f'문앞 대기 {now - t0:.0f}/{p["door_wait_s"]:.0f} s'
+            return
 
-        # ---- lost / timeout
-        if mode == 'track':
-            ll = self.last_locked.get(o)
-            if (now - self.mode_since[o] > p['track_grace_s']
-                    and (ll is None or now - ll > p['track_lost_s'])):
-                self._release(now, f'lost the person for {p["track_lost_s"]:.0f} s',
-                              to='patrol' if views[o].get('available') else 'hold')
-        elif mode == 'acquire' and now - self.mode_since[o] > p['acquire_timeout_s']:
-            self._release(now, f'did not find the handed-over person in {p["acquire_timeout_s"]:.0f} s')
+        if mode != 'track':
+            return
+
+        # ---- owner tracking: update the person estimate from its own sightings
+        own = [pt for pt, lk in seen[o] if lk] or [pt for pt, _ in seen[o]
+                                                     if self.est is None or math.hypot(pt[0] - self.est[0], pt[1] - self.est[1]) <= p['est_update_m']]
+        if own:
+            self.est, self.est_t, self.est_frame = own[0], now, o
+            if self._near(self.est, v.get('door'), p['door_near_m']):
+                self.near_door_t = now
+        door = v.get('door')
+        fresh = self.est is not None and self.est_t is not None and now - self.est_t <= 0.5
+        # ① 문 구역 안에 door_hold_s 이상
+        if door and fresh and self._inside(self.est, door):
+            if self.door_since is None:
+                self.door_since = now
+            if now - self.door_since >= p['door_hold_s']:
+                return self._handover(o, now, f'person in the door area for {p["door_hold_s"]:.0f} s '
+                                              f'at ({self.est[0]:.2f}, {self.est[1]:.2f})')
+        elif fresh:
+            self.door_since = None
+        # ② 문 근처에서 마지막으로 보이고 door_lost_s 동안 안 보임
+        if (door and self.near_door_t is not None and self.est_t is not None and self.est_t <= self.near_door_t
+                and now - self.near_door_t >= p['door_lost_s']):
+            return self._handover(o, now, f'lost the person {p["door_lost_s"]:.0f} s after seeing it near the door')
+
+        # ---- lost (판교 그대로)
+        ll = self.last_locked.get(o)
+        if (now - self.mode_since[o] > p['track_grace_s']
+                and (ll is None or now - ll > p['track_lost_s'])):
+            self._release(now, f'lost the person for {p["track_lost_s"]:.0f} s',
+                          to='patrol' if views[o].get('available') else 'hold')
 
     def snapshot(self):
+        ho = self.ho_pending
         return {'running': self.running, 'owner': self.owner, 'why': dict(self.why),
                 'person': [round(self.est[0], 3), round(self.est[1], 3)] if self.est else None,
+                'person_frame': self.est_frame,
                 'person_age_s': None, 'modes': dict(self.modes), 'handoffs': self.handoffs,
-                'handoffs_ok': self.handoffs_ok, 'handoff_pending': bool(self.ho_pending)}
+                'handoffs_ok': self.handoffs_ok, 'handoff_pending': bool(ho),
+                'handover': ({'from': ho['from'], 'to': ho['to'], 'n': ho['n'], 'since_s': None,
+                              'arrived': ho['arrived_t'] is not None} if ho else None),
+                'door_note': dict(self.door_note)}
+
 
 
 # ----------------------------------------------------------------- I/O
@@ -551,6 +663,14 @@ class RobotLink:
         self.steer_req = None           # 11-08: '자세준비' wheel alignment request id (robot runs s3_steer_home.sh)
         self.posture_cfg = dict(cfg.get('posture') or {})   # 11-08: 로봇별 자세 (s3_coord.json robots.<n>.posture)
         self.zone_name = cfg['zone']
+        # DJ: 층·문 구역·문앞 스테이션 (그 로봇 WMC 에서 이름으로 찾는다)
+        self.floor = cfg.get('floor') or name
+        self.door_name = cfg.get('door_zone') or f'S3 {name} 문'
+        self.stop_name = cfg.get('door_station') or f'S3 {name} 문앞'
+        self.door = None            # [[x, y], ..] door polygon
+        self.door_stop = None       # (x, y, yaw) door station
+        self.door_meta = None
+        self.no_forward = False     # last door-limit flag sent to base_scanner
         self.state = None           # last /api/state subset
         self.state_t = 0.0
         self.state_err = ''
@@ -701,6 +821,19 @@ class Coordinator:
                                             'saved': [x.get('name').strip() for x in saved]}
                                            if z else {'name': None, 'on': [],
                                                       'saved': [x.get('name').strip() for x in saved]})
+                        # DJ: 문 구역 (구역) + 문앞 (스테이션)
+                        dz, don, _ = pick_area(db.get('zones', []), r.door_name)
+                        door = [[float(x), float(y)] for x, y in dz['points']] if dz else None
+                        stop = pick_station(db.get('stations', []), r.stop_name)
+                        with self.lock:
+                            if door != r.door or stop != r.door_stop:
+                                self._event('door', f"{r.name}: door " + (f"'{dz.get('name').strip()}' ({len(door)} points)" if dz
+                                                                           else f"none ('{r.door_name}')")
+                                            + ", stop " + (f"({stop[0]:.2f}, {stop[1]:.2f}, {math.degrees(stop[2]):.0f} deg)"
+                                                           if stop else f"none ('{r.stop_name}')"))
+                            r.door, r.door_stop = door, stop
+                            r.door_meta = {'door': dz.get('name').strip() if dz else None, 'door_on': len(don),
+                                           'stop': r.stop_name if stop else None}
                     except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
                         pass
             n_db += 1
@@ -802,7 +935,10 @@ class Coordinator:
             ok = not why
             locked = bool(fresh and not (r.report or {}).get('stopped') and (r.report or {}).get('locked'))
             v = {'available': ok, 'why': why, 'locked': locked, 'area': r.area, 'locked_map': None, 'seen_map': [],
-                 'pose': pose}
+                 'pose': pose, 'door': r.door, 'door_stop': r.door_stop,
+                 # DJ: Nav2 reached the door station goal we sent
+                 'arrived': bool(r.door_stop and r.nav_goal and tuple(r.nav_goal) == tuple(r.door_stop)
+                                 and self._nav_state(r) == 'succeeded')}
             r.settled = self._pose_settled(r)
             if ok and r.settled:
                 rep = r.report
@@ -859,6 +995,11 @@ class Coordinator:
             return nav.busy()
         return (r.state or {}).get('nav') not in DONE_NAV
 
+    def _nav_state(self, r):
+        """DJ: 'idle' | 'sending' | 'active' | 'succeeded' | 'failed' | 'canceled' (direct client or the WMC's)."""
+        nav = self.navs.get(r.name)
+        return nav.state if nav is not None else (r.state or {}).get('nav')
+
     def _wheels_free(self, r, now):
         """True once Nav2 is certainly not driving this robot (safe to give base_scanner the wheels)."""
         if not self.nav_enabled:
@@ -893,19 +1034,18 @@ class Coordinator:
             return
         if mode == 'patrol':
             self._patrol(r, pose, now)
-        elif mode == 'acquire':
-            est = self.brain.est
-            if est is None:
+        elif mode == 'go_door':
+            # DJ: 판교 acquire(사람 위치 1.5 m 앞) 대신 자기 층 문앞 스테이션으로 (위치·방향 그대로)
+            ds = r.door_stop
+            if ds is None:
+                r.nav_note = f"no door station '{r.stop_name}'"
                 return
-            dx, dy = pose[0] - est[0], pose[1] - est[1]
-            L = math.hypot(dx, dy)
-            a = self.brain.p['approach_m']
-            g = est if L < 1e-3 else (est[0] + dx / L * a, est[1] + dy / L * a)
-            g = inside_toward(g, r.area, est if point_in_poly(est[0], est[1], r.area) else None)
-            yaw = math.atan2(est[1] - g[1], est[0] - g[0])
-            if (r.nav_goal is None or math.hypot(g[0] - r.nav_goal[0], g[1] - r.nav_goal[1])
-                    > self.brain.p['acquire_regoal_m']):
-                self._goal(r, g[0], g[1], yaw, 'go to the handed-over person', now)
+            if r.nav_goal is None or tuple(r.nav_goal) != tuple(ds):
+                self._goal(r, ds[0], ds[1], ds[2], 'handover: go to the door', now)
+            elif (not self._nav_busy(r) and self._nav_state(r) != 'succeeded'
+                  and now - r.nav_goal_t >= self.brain.p['door_regoal_s']):
+                self._goal(r, ds[0], ds[1], ds[2], f'handover: go to the door again (Nav2 {self._nav_state(r)})', now)
+        # wait_door: no new goal -- the robot stands at the door station facing the door (base_scanner passive)
 
     def _patrol(self, r, pose, now):
         """10-19 smooth patrol: keep a goal patrol_carrot_m ahead of the robot on the rounded loop."""
@@ -968,11 +1108,18 @@ class Coordinator:
                 out = 'track' if self._wheels_free(r, now) else 'passive'
             hint = None
             pose = r.pose()
-            if mode in ('track', 'acquire') and self.brain.est is not None and pose is not None:
+            # DJ: hint only in this robot's own map (the other floor's estimate means nothing here)
+            if (mode == 'track' and self.brain.est is not None and self.brain.est_frame == n
+                    and pose is not None):
                 hint = [round(v, 3) for v in map_to_base(pose, *self.brain.est)]
+            # DJ: door limit -- the tracking robot follows only up to its door station
+            nf = bool(out == 'track' and door_no_forward(pose, r.door, r.door_stop, self.brain.p))
+            if nf != r.no_forward:
+                self._event('door_limit', f"{n}: forward {'BLOCKED at the door' if nf else 'allowed again'}")
+                r.no_forward = nf
             tags = self.brain.tags.get(n)
             return {'mode': out, 'coord_mode': mode, 'hint': hint, 'running': self.brain.running,
-                    'owner': self.brain.owner, '_phrase': tags.pop(0) if tags else None,
+                    'owner': self.brain.owner, 'no_forward': nf, '_phrase': tags.pop(0) if tags else None,
                     'steer_home': None if self.brain.running else r.steer_req}
 
     POSTURE_LIFT_MIN = -0.05          # 안전 하한: 이보다 더 내리지 않음 (11-08 -0.25 에서 손끝이 바닥에 눌림)
@@ -1106,7 +1253,8 @@ class Coordinator:
             return rep['lock_id']
         b = self.brain
         pose = r.pose()
-        if b.est is None or b.est_t is None or now - b.est_t > self.INTRUDER_FRESH_S or pose is None:
+        if (b.est is None or b.est_t is None or now - b.est_t > self.INTRUDER_FRESH_S or pose is None
+                or b.est_frame != n):                     # DJ: estimate is in another floor's map
             return None
         best = None
         for q in rep.get('persons') or []:
@@ -1154,6 +1302,12 @@ class Coordinator:
                           'msg': f"{loc if loc is None else round(loc, 2)} (기준 {self.brain.p['loc_min']}) — 낮으면 WMC [초기위치]"})
             items.append({'robot': n, 'name': '영역', 'level': 'warn', 'ok': bool(r.area),
                           'msg': (r.area_meta or {}).get('name') or f"'{r.zone_name}' 구역 없음"})
+            # DJ: 문 구역·문앞 스테이션 (없으면 그 층으로는 인계를 주지도 받지도 못함)
+            items.append({'robot': n, 'name': '문 구역', 'level': 'warn', 'ok': bool(r.door),
+                          'msg': (r.door_meta or {}).get('door') or f"'{r.door_name}' 구역 없음 — 이 층에서 인계를 줄 수 없음"})
+            items.append({'robot': n, 'name': '문앞 스테이션', 'level': 'warn', 'ok': bool(r.door_stop),
+                          'msg': (f"{r.stop_name} ({r.door_stop[0]:.2f}, {r.door_stop[1]:.2f})" if r.door_stop
+                                  else f"'{r.stop_name}' 스테이션 없음 — 이 층으로 인계를 받을 수 없음")})
         try:
             h = http_json(yolo_url, timeout=2.0)
             items.append({'robot': 'smc3', 'name': '사람 VisionAI :8011', 'level': 'warn', 'ok': h.get('status') == 'ok',
@@ -1188,7 +1342,7 @@ class Coordinator:
         action = body.get('action')
         names = [body['robot']] if body.get('robot') else list(self.remotes)
         if action not in ('start', 'stop') or any(n not in self.remotes for n in names):
-            return {'ok': False, 'error': 'action start|stop, robot 1091|1116'}
+            return {'ok': False, 'error': f"action start|stop, robot {'|'.join(self.remotes)}"}
         if action == 'stop' and self.brain.running:
             return {'ok': False, 'error': '시나리오 실행 중에는 추적 프로그램을 끄지 않습니다. 먼저 ④ 정지'}
         out = {}
@@ -1202,7 +1356,7 @@ class Coordinator:
         try:
             rid = self.recorder.start() if what == 'start' else self.recorder.stop()
             if what == 'start':
-                self._event('run', f'회차 기록 시작 /home/s3/runs/{rid}')
+                self._event('run', f"회차 기록 시작 {self.cfg.get('runs_host_dir', '/home/s3dj/runs')}/{rid}")
         except Exception as e:                               # noqa: BLE001
             self._event('run', f'회차 기록 {what} 실패: {e}'[:200])
 
@@ -1245,12 +1399,20 @@ class Coordinator:
         with self.lock:
             b = self.brain.snapshot()
             b['person_age_s'] = round(now - self.brain.est_t, 1) if self.brain.est_t else None
+            ho = self.brain.ho_pending
+            if b.get('handover') and ho:                       # DJ: 인계 진행 (화면)
+                b['handover']['since_s'] = round(now - ho['t'], 1)
+                b['handover']['wait_s'] = round(now - ho['arrived_t'], 1) if ho['arrived_t'] else None
             robots = {}
             for n, r in self.robots.items():
                 rep = r.report or {}
                 robots[n] = {
                     'mode': self.brain.modes[n], 'why': self.brain.why.get(n, ''),
-                    'acquire': self.brain.acq_note.get(n, ''),
+                    'acquire': self.brain.door_note.get(n, ''),     # DJ: 문앞 이동/대기 상태 (화면 호환 키)
+                    'door_note': self.brain.door_note.get(n, ''),
+                    'floor': r.floor, 'door': r.door, 'door_stop': r.door_stop, 'door_meta': r.door_meta,
+                    'door_zone': r.door_name, 'door_station': r.stop_name, 'no_forward': r.no_forward,
+                    'map_meta': (r.state or {}).get('map_meta'),
                     'odom_guard': (r.state or {}).get('odom_guard'),
                     'wmc': r.wmc, 'zone': r.zone_name, 'area': r.area,
                     'area_meta': r.area_meta,
@@ -1290,8 +1452,10 @@ class Coordinator:
                     'precheck': pc, 'precheck_busy': self.precheck_busy, 'runs': self.recorder.snapshot(),
                     'params': self.brain.p, 'events': list(self.events)[-40:]}
 
-    def map_png(self):
-        for r in self.robots.values():
+    def map_png(self, robot=None):
+        """DJ: each floor has its own map -> GET /s3/map.png?robot=<n> (without it: the first robot's, as 판교)."""
+        rs = [self.robots[robot]] if robot in self.robots else list(self.robots.values())
+        for r in rs:
             try:
                 with urllib.request.urlopen(r.wmc + '/api/map.png', timeout=3) as f:
                     return f.read()
@@ -1331,7 +1495,8 @@ def make_handler(coord):
             if p == '/s3/state':
                 return self._send(200, coord.snapshot())
             if p == '/s3/map.png':
-                png = coord.map_png()
+                from urllib.parse import parse_qs, urlsplit
+                png = coord.map_png((parse_qs(urlsplit(self.path).query).get('robot') or [None])[0])
                 return self._send(200 if png else 404, png or b'', 'image/png')
             if p == '/s3/health':
                 return self._send(200, {'ok': True})

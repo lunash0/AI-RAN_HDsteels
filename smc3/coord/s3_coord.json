@@ -1,20 +1,24 @@
 {
-  "port": 8190,
+  "port": 8191,
   "log_dir": "/coord/logs",
+  "runs_host_dir": "/home/s3dj/runs",
   "robots": {
-    "1091": {
-      "wmc": "http://127.0.0.1:8080",
-      "zone": "S3 1091 영역",
-      "domain": 31,
-      "ssh_port": 22091,
-      "ue_ip": "172.16.1.193",
-      "posture": {
-        "head_joint1": 0.379
-      }
+    "1124": {
+      "floor": "2층",
+      "wmc": "http://127.0.0.1:8082",
+      "zone": "S3 1124 영역",
+      "door_zone": "S3 1124 문",
+      "door_station": "S3 1124 문앞",
+      "ssh_port": 22124,
+      "ue_ip": "172.16.1.191",
+      "posture": {}
     },
     "1116": {
+      "floor": "3층",
       "wmc": "http://127.0.0.1:8081",
       "zone": "S3 1116 영역",
+      "door_zone": "S3 1116 문",
+      "door_station": "S3 1116 문앞",
       "domain": 32,
       "ssh_port": 22116,
       "ue_ip": "172.16.1.192",
