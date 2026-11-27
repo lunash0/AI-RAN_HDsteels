@@ -1,0 +1,94 @@
+# DJ-WMC3 (2026-11-26): smc3 판 WORKER3 = 로봇 1124 (run_wmc_smc3_w3.sh — rmw_zenoh 도메인 30, :8082)
+# 선배 config/wmc.smc3.w1.yaml(1091) 을 복사해 1124 에 맞춘 것. w1/w2 설정 파일은 건드리지 않는다.
+# w1 과 다른 줄에는 '# w3:' 표시.
+#   - 1124 = ROBOTIS ai-worker 2.0.2, SG2 양팔 그리퍼, ZED Mini VGA(672x376), 스워브 컨트롤러에 deadband 설정 없음(1.1.20 처럼)
+#   - 로봇 안 영상 중계기(onboard cam_relay)가 없다 → 카메라는 ZED/RealSense 원본 압축 토픽을 직접 받는다.
+#     5G 대역 보호는 로봇 쪽 중계 라우터(zenoh_relay_1124.json5)의 downsampling 으로 (헤드 10 Hz, 손목 3 Hz).
+#   - 협동 인계 상대(coop.peers) 없음 — 1124 WMC 가 선배 WMC(:8080/:8081)에 명령을 보내지 않게.
+
+http:
+  host: 0.0.0.0
+  port: 8082                    # w3: (w1 8080, w2 8081)
+
+topics:
+  cmd_vel: /cmd_vel
+  scan: /scan
+  odom: /odom
+  camera_image: /zed/zed_node/left/image_rect_color/compressed   # w3: 중계기 없음 → ZED 원본 압축 (로봇 중계 라우터가 10 Hz 로 제한)
+  camera_info: /zed/zed_node/left/camera_info
+  camera_wrist: /camera_right/camera_right/color/image_rect_raw/compressed   # w3: 중계기 없음 → 오른손 RealSense 압축 (3 Hz 로 제한)
+  camera_config: /wmc/cam/config
+
+camera:
+  frame: zedm_left_camera_optical_frame
+  max_fps: 10.0
+
+aruco:
+  dictionary: DICT_5X5_50
+  default_size_m: 0.20
+
+align:                          # w1(1.1.20, deadband 없음) 값 그대로 — 1124 도 deadband 설정 없음. 실기에서 안 움직이면 min 을 올린다
+  max_lin: 0.05
+  max_ang: 0.15
+  min_lin: 0.015
+  min_ang: 0.04
+  tol_xy: 0.015
+  tol_yaw_deg: 1.5
+  settle_frames: 8
+  timeout_s: 60.0
+  lost_timeout_s: 2.0
+  max_correction_m: 0.5
+  max_start_error_m: 0.8
+  filter_alpha: 0.4
+
+nav:
+  precise_align:
+    enabled: true
+    tol_m: 0.02
+    tol_yaw: 0.05
+    max_v: 0.12
+    max_w: 0.2
+    min_v: 0.11
+    min_w: 0.15
+    iters: 12
+    max_err_m: 0.45
+  auto_relocalize_max_jump_m: 3.0
+  amcl_omni: true
+  min_localization_score: 0.45
+  param_overrides:
+    bt_navigator:
+      default_server_timeout: 2000
+    local_costmap/local_costmap:
+      obstacle_layer:
+        scan: {obstacle_min_range: 0.45}
+    global_costmap/global_costmap:
+      obstacle_layer:
+        scan: {obstacle_min_range: 0.45}
+    slam_toolbox:               # w3: w2 에서 가져옴 — LiDAR 가 자기 몸을 봐서 매핑 때 점 잡음이 찍히는 것 방지 (같은 SG2)
+      min_laser_range: 0.45
+  goal_timeout_s: 300.0
+
+teleop:
+  max_lin: 0.25
+  max_ang: 0.5
+  deadman_s: 0.5
+
+robot:
+  radius: 0.40
+
+watch:                          # 화면 판독 YOLO (선배 :8013, 읽기 전용 HTTP 추론) — 감시를 켤 때만 요청
+  endpoint: http://127.0.0.1:8013
+  interval_s: 1.0
+  max_width: 960
+  jpeg_quality: 92
+
+offload:
+  role: none
+
+coop:
+  name: WORKER3                 # w3:
+  peers: {}                     # w3: 상대 없음 (선배 WMC 로 인계 명령 금지)
+
+video_rec: {enabled: true}      # 흐름·미션 동안 헤드·손목 영상 → /home/wmc/data_w3/videos
+
+idle_nod: {enabled: false}      # w3: 끔 (w1 은 시나리오 1 대기 자세용으로 켬)
