@@ -28,3 +28,10 @@
 | 이름 규칙 (WMC) | `S3 1124 영역` / `S3 1124 문` (구역, 감속 100%) / `S3 1124 문앞` (스테이션) | `S3 1116 영역` / `S3 1116 문` / `S3 1116 문앞` |
 
 인계 규칙·결정 사항은 `docs/` 참고.
+
+## 테스트 (노트북)
+Python **3.12** (smc3 판정 서버·로봇 이미지와 같은 3.12.x) + pytest. 노트북 설치: `winget install Python.Python.3.12 --scope user`, `python -m pip install --user pytest`.
+```
+cd smc3/coord && python -m pytest -q
+```
+판교 테스트 중 당진에서 일부러 바꾼 규칙(인계)을 검사하는 11개는 `conftest.py` 가 이유를 달고 건너뛴다. 당진 규칙은 `test_dj_door.py`.
