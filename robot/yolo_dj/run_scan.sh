@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # run_scan.sh -- the one command an operator needs.
 #
+# DJ 2026-11-27 당진 (~/yolo_dj): 판교 ~/yolo/run_scan.sh 복사본. 판교와 다른 점:
+#   로봇별 이미지·미들웨어 (1124 = ai-worker-yolo:1124 + rmw_zenoh, 1116 = ai-worker-yolo:1116 + Fast DDS),
+#   컨테이너 이름 yolo_dj_detector (1116 의 판교 yolo_detector 와 안 겹치게), 폴더 /home/robotis/yolo_dj,
+#   --s3 판정 서버 = smc3 :8191 (당진 s3dj_coord. 판교 판정 서버는 그대로).
+#
 #   ./run_scan.sh                     dry-run. Robot does NOT move. Start here.
 #   ./run_scan.sh --execute           REAL MOTION. Hand on the e-stop.
 #   ./run_scan.sh --execute --record  ... and save the annotated mp4
@@ -26,7 +31,7 @@
 #   --detector M  local (default) | remote | auto   -- where YOLO runs
 #   --server URL  YOLO shim base URL (default http://172.16.4.10:8011)
 #   --dist-method M  cluster (default: lidar object under the bbox) | window (old +-5 deg)
-#   --s3          scenario 3 (two robots, areas, handover): = --follow --detector auto --coord http://172.16.4.10:8190
+#   --s3          scenario 3 (two robots, areas, handover): = --follow --detector auto --coord http://172.16.4.10:8191 (DJ)
 #                 drives ONLY while the smc3 coordinator says track (dry-run unless --execute)
 #   --coord URL   scenario 3 coordinator URL
 #   --topic T     camera topic (default the head ZED)
@@ -36,16 +41,17 @@
 # hold, a watchdog, or Ctrl-C.
 set -uo pipefail
 
-# Same scripts on 1091 and 1116; only the docker image differs (built per robot).
+# Same scripts on every robot; the docker image and the ROS middleware differ (built per robot).
 case "$(hostname)" in
-  *1116) DEFAULT_IMAGE=ai-worker-yolo:1116 ;;
-  *)     DEFAULT_IMAGE=ai-worker-yolo:1.0 ;;
+  *1124) DEFAULT_IMAGE=ai-worker-yolo:1124; DEFAULT_RMW=rmw_zenoh_cpp ;;     # DJ: ROBOTIS 2.0.2 = rmw_zenoh
+  *1116) DEFAULT_IMAGE=ai-worker-yolo:1116; DEFAULT_RMW=rmw_fastrtps_cpp ;;
+  *)     DEFAULT_IMAGE=ai-worker-yolo:1.0;  DEFAULT_RMW=rmw_fastrtps_cpp ;;
 esac
 IMAGE="${IMAGE:-$DEFAULT_IMAGE}"
-NAME="${NAME:-yolo_detector}"
-WORKDIR="${WORKDIR:-/home/robotis/yolo}"
+NAME="${NAME:-yolo_dj_detector}"
+WORKDIR="${WORKDIR:-/home/robotis/yolo_dj}"
 TOPIC="/zed/zed_node/left/image_rect_color"
-RMW=rmw_fastrtps_cpp
+RMW="${RMW:-$DEFAULT_RMW}"
 DOMAIN=30
 NOVNC_PORT="${NOVNC_PORT:-8090}"
 VIEW_URL="http://$(hostname -I 2>/dev/null | awk '{print $1}'):${NOVNC_PORT}"
@@ -66,7 +72,7 @@ while [[ $# -gt 0 ]]; do
     --detector) DETECTOR="$2"; shift ;;
     --server)  SERVER="$2"; shift ;;
     --dist-method) DIST_METHOD="$2"; shift ;;
-    --s3)      FOLLOW=1; DETECTOR="auto"; COORD="${COORD:-http://172.16.4.10:8190}"; DIST="${DIST:-1.1}" ;;  # 11-08: follow to 1.1 m
+    --s3)      FOLLOW=1; DETECTOR="auto"; COORD="${COORD:-http://172.16.4.10:8191}"; DIST="${DIST:-1.1}" ;;  # 11-08: follow to 1.1 m
     --coord)   COORD="$2"; FOLLOW=1; shift ;;
     --topic)   TOPIC="$2"; shift ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
@@ -140,7 +146,7 @@ if [[ "$DETECTOR" != "local" ]]; then
 fi
 if [[ -n "$COORD" ]]; then
   if curl -s -m 4 "$COORD/s3/health" 2>/dev/null | grep -q '"ok"'; then echo "  [ok]   scenario 3 coordinator $COORD";
-  else echo "  [FAIL] scenario 3 coordinator $COORD not answering (bash /home/s3/run_s3.sh up on smc3)"; ready=0; fi
+  else echo "  [FAIL] scenario 3 coordinator $COORD not answering (bash /home/s3dj/run_s3dj.sh up on smc3)"; ready=0; fi
 fi
 if [[ $FOLLOW -eq 1 ]]; then
   # Following needs the merged lidar: it is BOTH the distance source and the

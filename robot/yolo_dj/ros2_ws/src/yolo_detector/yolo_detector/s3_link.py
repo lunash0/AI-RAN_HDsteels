@@ -49,6 +49,14 @@ class S3Link:
                 return 'passive', None, False
             return self._cmd.get('mode') or 'passive', self._cmd.get('hint'), True
 
+    def no_forward(self, now=None):
+        """DJ 2026-11-27: the coordinator says the robot is at its door limit -> no forward motion
+        (turning and backing away stay allowed). A stale link is already 'passive', so False here."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            ok = self._ok_t is not None and now - self._ok_t <= self._timeout
+            return bool(ok and self._cmd.get('no_forward'))
+
     def _maybe_steer(self, cmd):
         sid = cmd.get('steer_home')
         if not sid or cmd.get('running') or cmd.get('mode') == 'track':

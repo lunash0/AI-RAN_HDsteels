@@ -1,0 +1,14 @@
+# DJ 2026-11-27: ai-worker-yolo:1124 에 오프라인 설치하는 휠 (aarch64, cp312). torch/torchvision/numpy 는 베이스 2.0.2 의 것을 그대로 쓴다.
+# 받는 법(노트북): python -m pip download --no-deps --only-binary=:all: --platform manylinux2014_aarch64 --platform manylinux_2_17_aarch64 --platform manylinux_2_28_aarch64 --platform any --python-version 3.12 --implementation cp --abi cp312 --abi abi3 --abi none -r requirements_1124.txt -d wheels
+contourpy==1.3.2 --hash=sha256:106fab697af11456fcba3e352ad50effe493a90f893fca6c2ca5c033820cea92
+cycler==0.12.1 --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30
+fonttools==4.62.1 --hash=sha256:9c125ffa00c3d9003cdaaf7f2c79e6e535628093e14b5de1dccb08859b680936
+kiwisolver==1.5.0 --hash=sha256:b2af221f268f5af85e776a73d62b0845fc8baf8ef0abfae79d29c77d0e776aaf
+lap==0.5.13 --hash=sha256:355600a369281c830f900a9a215f8a8729c89ce3f2bf75e1943386fe3d8d1c88
+matplotlib==3.10.1 --hash=sha256:1985ad3d97f51307a2cbfc801a930f120def19ba22864182dacef55277102ba6
+nvidia-ml-py==13.615.71 --hash=sha256:959bf4adf6fe1308e4bd739e722236b0d1ec8392e2cefad33ff70c311380b9b6
+opencv-python==4.11.0.86 --hash=sha256:1b92ae2c8852208817e6776ba1ea0d6b1e0a1b5431e971a2a0ddd2a8cc398202
+polars-runtime-32==1.44.2 --hash=sha256:bbf9b45040291dc1c6c588c837019c33557bde25ec536562a9cca9e1f6dfcc45
+polars==1.44.2 --hash=sha256:1bb331f17a40d9d931101533dcd33637b66edc61eb377b07020dac16a0f0377b
+ultralytics-thop==2.2.1 --hash=sha256:fcf3a58db5fbbde800079ab09d4915e9cc3f86e0a78b6a4e7b525149b2d18569
+ultralytics==8.4.115 --hash=sha256:4ee2767a88fb9d67baa102a669faaee1a66e832d21d3180469f29a935a95939c

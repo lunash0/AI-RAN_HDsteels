@@ -13,16 +13,17 @@
 # internet.
 set -euo pipefail
 
-# Same scripts on 1091 and 1116; only the docker image differs (built per robot).
+# DJ 2026-11-27 당진 (~/yolo_dj): 로봇별 이미지·미들웨어, 컨테이너 이름 yolo_dj_view (판교 yolo_view 와 안 겹치게).
 case "$(hostname)" in
-  *1116) DEFAULT_IMAGE=ai-worker-yolo:1116 ;;
-  *)     DEFAULT_IMAGE=ai-worker-yolo:1.0 ;;
+  *1124) DEFAULT_IMAGE=ai-worker-yolo:1124; DEFAULT_RMW=rmw_zenoh_cpp ;;
+  *1116) DEFAULT_IMAGE=ai-worker-yolo:1116; DEFAULT_RMW=rmw_fastrtps_cpp ;;
+  *)     DEFAULT_IMAGE=ai-worker-yolo:1.0;  DEFAULT_RMW=rmw_fastrtps_cpp ;;
 esac
 IMAGE="${IMAGE:-$DEFAULT_IMAGE}"
-CONTAINER_NAME="${CONTAINER_NAME:-yolo_view}"
-RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}"
+CONTAINER_NAME="${CONTAINER_NAME:-yolo_dj_view}"
+RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-$DEFAULT_RMW}"
 ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-30}"
-WORKDIR="${WORKDIR:-/home/robotis/yolo}"
+WORKDIR="${WORKDIR:-/home/robotis/yolo_dj}"
 # Xvfb inside the novnc-server container listens on TCP :99; noVNC serves it on 8090.
 VIEW_DISPLAY="${VIEW_DISPLAY:-localhost:99}"
 NOVNC_PORT="${NOVNC_PORT:-8090}"

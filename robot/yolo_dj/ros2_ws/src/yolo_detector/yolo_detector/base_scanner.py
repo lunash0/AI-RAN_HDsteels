@@ -1859,6 +1859,17 @@ class BaseScanner(Node):
 
     def _publish(self, w, tracking=False, err=None, linear=0.0, dist=None,
                  allow_reverse=False, esc_tag=None):
+        # DJ 2026-11-27 당진: 판정 서버가 '문앞 한계'라고 하면 앞으로는 가지 않는다 (회전·후진은 그대로)
+        if linear > 0.0 and self._s3 is not None and self._s3.no_forward():
+            if not getattr(self, '_dj_nf_logged', False):
+                self.get_logger().warn('SCENARIO 3 (DJ): DOOR LIMIT -- forward blocked by the coordinator, '
+                                       'turning only')
+                self._dj_nf_logged = True
+            linear = 0.0
+            self._follow_v = 0.0
+        elif getattr(self, '_dj_nf_logged', False) and not (self._s3 is not None and self._s3.no_forward()):
+            self.get_logger().warn('SCENARIO 3 (DJ): door limit cleared -- forward allowed again')
+            self._dj_nf_logged = False
         t = S.check_twist(S.make_twist(w, linear, allow_reverse), allow_reverse)
         with self._lock:
             self._last_cmd_w = 0.0 if self._dry_run else t.angular.z
