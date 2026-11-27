@@ -11,7 +11,9 @@
       "door_station": "S3 1124 문앞",
       "ssh_port": 22124,
       "ue_ip": "172.16.1.191",
-      "posture": {}
+      "posture": {},
+      "label": "Robot 1",
+      "view_name": "172.16.1.191"
     },
     "1116": {
       "floor": "3층",
@@ -24,7 +26,9 @@
       "ue_ip": "172.16.1.192",
       "posture": {
         "head_joint1": 0.199
-      }
+      },
+      "label": "Robot 2",
+      "view_name": "1116"
     }
   },
   "params": {}

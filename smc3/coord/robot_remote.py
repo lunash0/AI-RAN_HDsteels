@@ -1,9 +1,11 @@
-"""시나리오 3 판정 화면 '준비 버튼' -- smc3 에서 로봇 역터널 ssh 로 추적 프로그램을 켜고 끈다 (2026-11-09).
+"""DJ 2026-11-27 당진: 로봇 폴더 ~/yolo_dj, 컨테이너 yolo_dj_detector (1116 의 판교 ~/yolo 는 건드리지 않음).
+
+시나리오 3 판정 화면 '준비 버튼' -- smc3 에서 로봇 역터널 ssh 로 추적 프로그램을 켜고 끈다 (2026-11-09).
 
   ⓪ 점검     : ssh 접속·호스트 이름 확인(1091 포트에 정말 1091 이 붙었는지), 추적 프로그램 상태(읽기만)
-  ① 추적 켜기 : 로봇 ~/yolo/run_scan.sh --s3 --execute --no-gui 를 백그라운드로 (판정 서버가 track 을 줄 때만 바퀴 사용)
-                로그 ~/yolo/logs/s3_button_<시각>.log (+ s3_button_latest.log 링크)
-     끄기     : ~/yolo/run_scan.sh --stop
+  ① 추적 켜기 : 로봇 ~/yolo_dj/run_scan.sh --s3 --execute --no-gui 를 백그라운드로 (판정 서버가 track 을 줄 때만 바퀴 사용)
+                로그 ~/yolo_dj/logs/s3_button_<시각>.log (+ s3_button_latest.log 링크)
+     끄기     : ~/yolo_dj/run_scan.sh --stop
   ssh: 로봇이 smc3 로 열어둔 역터널 localhost:<ssh_port> (1091 = 22091, 1116 = 22116), 키 /keys/id_s3 (컨테이너 읽기 전용).
 표준 라이브러리만 쓴다.
 """
@@ -17,16 +19,16 @@ KNOWN = os.environ.get('S3_SSH_KNOWN', '/coord/ssh_known_hosts')
 USER = 'robotis'
 
 START_CMD = (
-    'cd ~/yolo && mkdir -p logs && L=logs/s3_button_$(date +%Y%m%d_%H%M%S).log && '
+    'cd ~/yolo_dj && mkdir -p logs && L=logs/s3_button_$(date +%Y%m%d_%H%M%S).log && '
     'ln -sfn "$(basename "$L")" logs/s3_button_latest.log && '
     '(nohup setsid ./run_scan.sh --s3 --execute --no-gui > "$L" 2>&1 < /dev/null &) && echo "$L"')
-STOP_CMD = 'cd ~/yolo && ./run_scan.sh --stop'
+STOP_CMD = 'cd ~/yolo_dj && ./run_scan.sh --stop'
 STATUS_CMD = (
     'echo "HOST=$(hostname)"; '
-    'P=$(cat ~/yolo/.s3_supervisor.pid 2>/dev/null); '
+    'P=$(cat ~/yolo_dj/.s3_supervisor.pid 2>/dev/null); '
     'if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then echo SUP=1; else echo SUP=0; fi; '
-    'echo "CT=$(docker ps --filter name=^yolo_detector$ --format "{{.Status}}" 2>/dev/null)"')
-TAIL_CMD = 'tail -n 6 ~/yolo/logs/s3_button_latest.log 2>/dev/null'
+    'echo "CT=$(docker ps --filter name=^yolo_dj_detector$ --format "{{.Status}}" 2>/dev/null)"')
+TAIL_CMD = 'tail -n 6 ~/yolo_dj/logs/s3_button_latest.log 2>/dev/null'
 
 # run_scan.sh 가 바로 끝나는 경우 (점검 실패 등) 로그에 남는 문구
 FAIL_MARKS = ('ROBOT NOT READY', '[FAIL]', 'unknown option', 'scenario-3 supervisor stopped')

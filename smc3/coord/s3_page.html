@@ -7,7 +7,7 @@
 <style>
   /* 2026-10-16: 다크 모드 */
   :root { --bg:#0b0f14; --card:#111720; --card2:#18202b; --ink:#e6edf3; --mute:#9fb0c3; --line:#243040; --line2:#2f3d50;
-          --r1091:#60a5fa; --r1116:#fbbf24; --person:#f87171; --ok:#34d399; --warn:#fbbf24; --err:#f87171; --accent:#38bdf8; }
+          --r1:#60a5fa; --r2:#fbbf24; --person:#f87171; --ok:#34d399; --warn:#fbbf24; --err:#f87171; --accent:#38bdf8; }
   * { box-sizing:border-box; }
   html { color-scheme: dark; }
   body { margin:0; font:14px/1.45 system-ui, "Malgun Gothic", sans-serif; background:var(--bg); color:var(--ink); }
@@ -22,12 +22,17 @@
   main { display:grid; grid-template-columns: minmax(400px,1fr) auto 380px; gap:12px; padding:12px 16px; align-items:start; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
   canvas { display:block; background:#070a0e; border-radius:6px; }
-  #mapcard { width:min-content; justify-self:end; position:relative; }
-  #legend { position:absolute; left:22px; top:20px; padding:6px 10px; border-radius:6px; background:#0b0f14cc;
+  #maps { display:flex; flex-direction:column; gap:12px; justify-self:end; }
+  .mapcard { width:min-content; position:relative; padding:8px; }
+  .mapcard .maphead { display:flex; gap:8px; align-items:baseline; padding:0 4px 6px; font-size:13px; }
+  .mapcard .maphead b { font-size:14px; } .mapcard .maphead .mu { margin-left:auto; }
+  .mapcard canvas { display:block; width:auto; height:auto; max-height:calc((100vh - 190px) / 2); max-width:calc(100vw - 860px); }
+  #hoBar { margin:0 16px; padding:8px 12px; border-radius:8px; background:#2a2210; border:1px solid #6b5316; color:var(--warn); font-weight:600; }
+  #hoBar:empty { display:none; }
+  .legend { position:absolute; left:16px; top:38px; padding:6px 10px; border-radius:6px; background:#0b0f14cc;
             border:1px solid var(--line); font-size:12px; line-height:1.7; color:var(--ink); pointer-events:none; }
-  #legend div { display:flex; align-items:center; gap:6px; white-space:nowrap; }
-  #legend svg { width:16px; height:12px; flex:none; }
-  #cv { width:auto; height:auto; max-height:calc(100vh - 150px); max-width:calc(100vw - 860px); }
+  .legend div { display:flex; align-items:center; gap:6px; white-space:nowrap; }
+  .legend svg { width:16px; height:12px; flex:none; }
   #cams { display:flex; flex-direction:column; gap:12px; height:calc(100vh - 90px); min-height:420px; }
   .cam { display:flex; flex-direction:column; padding:0; overflow:hidden; }
   .cam.open { flex:1 1 0; min-height:0; }
@@ -47,12 +52,12 @@
   .camnote:empty { display:none; }
   @media (max-width: 1200px) {
     main { grid-template-columns: 1fr; }
-    #mapcard { width:auto; justify-self:stretch; } #cv { width:100%; max-width:none; max-height:none; }
+    #maps { justify-self:stretch; } .mapcard { width:auto; } .mapcard canvas { width:100%; max-width:none; max-height:none; }
     #cams { height:auto; } .cam.open { flex:none; } .cambody canvas { height:auto; }
   }
   table { width:100%; border-collapse:collapse; } td { padding:3px 4px; border-top:1px solid var(--line); vertical-align:top; }
   td:first-child { color:var(--mute); white-space:nowrap; width:96px; }
-  .mode { font-weight:700; } .track { color:var(--person); } .acquire { color:var(--warn); } .patrol { color:var(--ok); } .hold { color:var(--warn); }
+  .mode { font-weight:700; } .track { color:var(--person); } .acquire, .go_door, .wait_door { color:var(--warn); } .patrol { color:var(--ok); } .hold { color:var(--warn); }
   /* 11-10: 아래 실시간 칸 (숫자 고정폭·칸 고정 너비 -> 값이 바뀌어도 크기 그대로) */
   #live { padding:0 16px 16px; display:flex; flex-direction:column; gap:12px; transition:opacity .2s; }
   #live.stale { opacity:.45; }
@@ -94,7 +99,7 @@
         color:var(--mute); background:var(--card2); }
   .md-patrol { color:var(--ok); border-color:#1f5a46; background:#0f2a22; }
   .md-track { color:var(--err); border-color:#6e2b2b; background:#2a1414; }
-  .md-acquire, .md-hold { color:var(--warn); border-color:#6b5316; background:#2a2210; }
+  .md-acquire, .md-hold, .md-go_door, .md-wait_door { color:var(--warn); border-color:#6b5316; background:#2a2210; }
   .rb-acq { font-size:12px; color:var(--warn); margin:-2px 0 8px; }
   .kv { display:grid; grid-template-columns:52px minmax(0,1fr); column-gap:10px; row-gap:6px; font-size:12.5px; }
   .kv .k { color:var(--mute); font-size:11.5px; padding-top:1px; white-space:nowrap; }
@@ -154,7 +159,7 @@
 </head>
 <body>
 <header>
-  <h1>시나리오3(담당 영역 인계)</h1>
+  <h1>시나리오3(당진 층간 인계)</h1>
   <span id="run" class="chip">…</span>
   <span id="nav" class="chip">…</span>
   <span id="owner" class="chip">담당: –</span>
@@ -167,28 +172,11 @@
   <button id="btnRun" class="primary">④ 시작</button>
   <span id="poseMsg" class="muted"></span>
 </header>
+<div id="hoBar"></div>
 <main>
-  <div id="cams">
-    <div class="card cam open" data-robot="1091">
-      <div class="camhead"><span class="tog">▾</span><b style="color:var(--r1091)">1091 카메라</b><span class="stat">–</span></div>
-      <div class="cambody"><canvas width="672" height="376"></canvas><div class="camnote"></div></div>
-    </div>
-    <div class="card cam open" data-robot="1116">
-      <div class="camhead"><span class="tog">▾</span><b style="color:var(--r1116)">1116 카메라</b><span class="stat">–</span></div>
-      <div class="cambody"><canvas width="672" height="376"></canvas><div class="camnote"></div></div>
-    </div>
-  </div>
-  <div class="card" id="mapcard">
-    <canvas id="cv" width="1000" height="1000"></canvas>
-    <!-- 11-09: 설명 문단 대신 지도 좌측 상단 범례 -->
-    <div id="legend">
-      <div><svg viewBox="0 0 16 12"><rect x="1" y="1" width="14" height="10" fill="#60a5fa33" stroke="#60a5fa" stroke-width="1.5"/></svg>1091 영역</div>
-      <div><svg viewBox="0 0 16 12"><rect x="1" y="1" width="14" height="10" fill="#fbbf2433" stroke="#fbbf24" stroke-width="1.5"/></svg>1116 영역</div>
-      <div><svg viewBox="0 0 16 12"><path d="M14 6 L3 11 L3 1 Z" fill="#60a5fa"/></svg>1091 로봇</div>
-      <div><svg viewBox="0 0 16 12"><path d="M14 6 L3 11 L3 1 Z" fill="#fbbf24"/></svg>1116 로봇</div>
-      <div><svg viewBox="0 0 16 12"><circle cx="8" cy="6" r="4.5" fill="#f87171"/></svg>사람</div>
-    </div>
-  </div>
+  <!-- DJ 2026-11-27: 카메라·지도는 로봇(층)마다 하나씩, 판정 서버 상태로 만든다 (1124 = Robot 1 = 판교 1091 자리) -->
+  <div id="cams"></div>
+  <div id="maps"></div>
   <div>
     <div class="card" id="prep" style="margin-bottom:12px"></div>
     <div class="card" id="robots"></div>
@@ -204,10 +192,52 @@
   </div>
 </section>
 <script>
-const COLORS = { '1091': '#60a5fa', '1116': '#fbbf24' };
-const MODE_KO = { idle: '대기', patrol: '순찰', acquire: '찾아가는 중', track: '추적', hold: '정지(확인 필요)' };
-let S = null, img = null, imgOk = false;
-img = new Image(); img.onload = () => imgOk = true; img.src = '/s3/map.png?' + Date.now();
+// DJ 2026-11-27: 로봇 순서 = 판정 서버 설정 순서 (1124 = Robot 1 = 판교 1091 자리·파랑, 1116 = Robot 2·노랑)
+const PALETTE = ['#60a5fa', '#fbbf24', '#a78bfa', '#34d399'];
+let COLORS = {};
+const MODE_KO = { idle: '대기', patrol: '순찰', acquire: '찾아가는 중', track: '추적', hold: '정지(확인 필요)',
+                  go_door: '문앞으로 이동', wait_door: '문앞 대기' };
+let S = null;
+const IMGS = {};            // 층별 지도 이미지: n -> {img, ok}
+function label(n) { const r = (S && S.robots && S.robots[n]) || {}; return `${r.label || n} · ${r.floor || ''} (${n})`; }
+function mapImg(n) {
+  if (!IMGS[n]) {
+    const im = new Image(), o = { img: im, ok: false };
+    im.onload = () => { o.ok = true; draw(); };
+    im.src = '/s3/map.png?robot=' + encodeURIComponent(n) + '&t=' + Date.now();
+    IMGS[n] = o;
+  }
+  return IMGS[n];
+}
+let layoutKey = '';
+function names() { return (S && S.order) || Object.keys((S && S.robots) || {}); }   // DJ: 설정 순서 (1124 = Robot 1 먼저)
+function entries() { return names().filter(n => S.robots[n]).map(n => [n, S.robots[n]]); }
+function swatch(c, path) { return '<svg viewBox="0 0 16 12">' + path.split('@').join(c) + '</svg>'; }
+function ensureLayout() {   // 로봇 목록이 바뀌면 카메라·지도 칸을 다시 만든다
+  const ns = names(), key = ns.join(',');
+  if (key === layoutKey) return;
+  layoutKey = key;
+  COLORS = {};
+  ns.forEach((n, i) => { COLORS[n] = PALETTE[i % PALETTE.length]; });
+  document.getElementById('maps').innerHTML = ns.map(n => `
+    <div class="card mapcard" data-robot="${n}">
+      <div class="maphead"><b style="color:${COLORS[n]}">${esc(label(n))} 지도</b><span class="mu sm" data-k="mapnote"></span></div>
+      <canvas width="1000" height="600"></canvas>
+      <div class="legend">
+        <div>${swatch(COLORS[n], '<rect x="1" y="1" width="14" height="10" fill="@33" stroke="@" stroke-width="1.5"/>')}순찰 영역</div>
+        <div>${swatch('#fb923c', '<rect x="1" y="1" width="14" height="10" fill="@44" stroke="@" stroke-width="1.5" stroke-dasharray="3 2"/>')}문 구역</div>
+        <div>${swatch('#fb923c', '<path d="M8 1 L14 6 L8 11 L2 6 Z" fill="@"/>')}문앞</div>
+        <div>${swatch(COLORS[n], '<path d="M14 6 L3 11 L3 1 Z" fill="@"/>')}로봇</div>
+        <div>${swatch('#f87171', '<circle cx="8" cy="6" r="4.5" fill="@"/>')}사람</div>
+      </div>
+    </div>`).join('');
+  document.getElementById('cams').innerHTML = ns.map(n => `
+    <div class="card cam open" data-robot="${n}">
+      <div class="camhead"><span class="tog">▾</span><b style="color:${COLORS[n]}">${esc(label(n))} 카메라</b><span class="stat">–</span></div>
+      <div class="cambody"><canvas width="672" height="376"></canvas><div class="camnote"></div></div>
+    </div>`).join('');
+  document.querySelectorAll('.cam').forEach(initCam);
+}
 
 async function post(path, body) {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -276,7 +306,7 @@ function step(i, st, title, pillHtml, sub, extra) {
     `<div><div class="shead"><span class="ttl">${title}</span>${pillHtml}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra || ''}</div></div>`;
 }
 function renderPrep() {
-  const s = stepState(), pc = S.precheck, robots = Object.entries(S.robots);
+  const s = stepState(), pc = S.precheck, robots = entries();
   const done = [s.s0, s.s1, s.s2, s.s3, !!S.running];
   const unlocked = [true, s.s0, s.s0 && s.s1, s.s0 && s.s1 && s.s2, s.s0 && s.s1 && s.s2 && s.s3];
   const firstTodo = done.findIndex(d => !d);
@@ -340,22 +370,29 @@ function setBtn(id, text, enabled, done, title) {
   b.textContent = text; b.disabled = !enabled; b.classList.toggle('done', !!done); b.title = title || '';
 }
 
-function bounds() {
-  const m = S.map_meta;
-  if (imgOk && m && m.res) return { x0: m.ox, y0: m.oy, x1: m.ox + img.naturalWidth * m.res, y1: m.oy + img.naturalHeight * m.res };
+function imgBounds(r, o) {
+  const m = r.map_meta;
+  return (o.ok && m && m.res) ? { x0: m.ox, y0: m.oy, x1: m.ox + o.img.naturalWidth * m.res, y1: m.oy + o.img.naturalHeight * m.res } : null;
+}
+// DJ: 영역·문을 그렸으면 그 둘레(+로봇·문앞)를 2.5 m 여유로 확대, 아직 없으면 지도 전체
+function bounds(n, r, o) {
   let xs = [], ys = [];
-  for (const r of Object.values(S.robots)) {
-    (r.area || []).forEach(p => { xs.push(p[0]); ys.push(p[1]); });
-    if (r.pose) { xs.push(r.pose[0]); ys.push(r.pose[1]); }
+  [r.area, r.door].forEach(pts => (pts || []).forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
+  if (xs.length) {
+    [r.pose, r.door_stop].forEach(q => { if (q) { xs.push(q[0]); ys.push(q[1]); } });
+    const M = 2.5;
+    return { x0: Math.min(...xs) - M, y0: Math.min(...ys) - M, x1: Math.max(...xs) + M, y1: Math.max(...ys) + M };
   }
-  if (!xs.length) return { x0: -5, y0: -5, x1: 5, y1: 5 };
-  return { x0: Math.min(...xs) - 1, y0: Math.min(...ys) - 1, x1: Math.max(...xs) + 1, y1: Math.max(...ys) + 1 };
+  const ib = imgBounds(r, o);
+  if (ib) return ib;
+  if (r.pose) return { x0: r.pose[0] - 5, y0: r.pose[1] - 5, x1: r.pose[0] + 5, y1: r.pose[1] + 5 };
+  return { x0: -5, y0: -5, x1: 5, y1: 5 };
 }
 
-function draw() {
-  const cv = document.getElementById('cv'), g = cv.getContext('2d');
-  const b = bounds();
-  // 11-09: canvas takes the map's own aspect ratio -> no empty bands left/right of the map
+// DJ: 층마다 자기 지도 한 장 -- 그 로봇의 영역·문 구역·문앞·로봇·보이는 사람. 사람 추정 위치는 그 층 지도 것일 때만
+function drawFloor(n, r, el) {
+  const cv = el.querySelector('canvas'), g = cv.getContext('2d'), o = mapImg(n), c = COLORS[n] || '#444';
+  const b = bounds(n, r, o);
   const asp = (b.x1 - b.x0) / (b.y1 - b.y0), LONG = 1000;
   const cw = Math.round(asp >= 1 ? LONG : LONG * asp), ch = Math.round(asp >= 1 ? LONG / asp : LONG);
   if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
@@ -363,52 +400,66 @@ function draw() {
   const s = Math.min(W / (b.x1 - b.x0), H / (b.y1 - b.y0));
   const ox = (W - s * (b.x1 - b.x0)) / 2, oy = (H - s * (b.y1 - b.y0)) / 2;
   const P = (x, y) => [ox + (x - b.x0) * s, H - oy - (y - b.y0) * s];
+  const k = W / 560;                    // DJ: 화면에서 줄어드는 만큼 글자·표시를 키움
+  const F = (px, bold) => `${bold ? 'bold ' : ''}${Math.round(px * k)}px system-ui`;
+  const path = pts => { g.beginPath(); pts.forEach((p, i) => { const [x, y] = P(p[0], p[1]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); };
   g.clearRect(0, 0, W, H);
-  if (imgOk && S.map_meta && S.map_meta.res) {
-    const [ax, ay] = P(b.x0, b.y1);
-    g.filter = 'invert(1) brightness(0.62) contrast(1.15)'; g.drawImage(img, ax, ay, (b.x1 - b.x0) * s, (b.y1 - b.y0) * s); g.filter = 'none';
+  const ib = imgBounds(r, o);
+  if (ib) {      // 지도 그림은 자기 원점·크기로 (확대 영역 밖은 캔버스가 잘라냄)
+    const [ax, ay] = P(ib.x0, ib.y1);
+    g.imageSmoothingEnabled = false;
+    g.filter = 'invert(1) brightness(0.62) contrast(1.15)'; g.drawImage(o.img, ax, ay, (ib.x1 - ib.x0) * s, (ib.y1 - ib.y0) * s); g.filter = 'none';
   }
-  for (const [n, r] of Object.entries(S.robots)) {
-    const c = COLORS[n] || '#444';
-    if (r.area) {
-      g.beginPath(); r.area.forEach((p, i) => { const [x, y] = P(p[0], p[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath();
-      g.fillStyle = c + '22'; g.fill(); g.strokeStyle = c; g.lineWidth = 2; g.stroke();
-      const cx = r.area.reduce((a, p) => a + p[0], 0) / r.area.length, cy = r.area.reduce((a, p) => a + p[1], 0) / r.area.length;
-      const [tx, ty] = P(cx, cy); g.fillStyle = c; g.font = 'bold 14px system-ui'; g.fillText(n + ' 영역', tx - 30, ty);
-    }
-    (r.patrol_points || []).forEach(p => { const [x, y] = P(p[0], p[1]); g.fillStyle = c; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); });
-    if (r.goal) { const [x, y] = P(r.goal[0], r.goal[1]); g.strokeStyle = c; g.lineWidth = 2;
-      g.beginPath(); g.moveTo(x - 6, y - 6); g.lineTo(x + 6, y + 6); g.moveTo(x + 6, y - 6); g.lineTo(x - 6, y + 6); g.stroke(); }
-    if (r.pose) {
-      const [x, y] = P(r.pose[0], r.pose[1]), a = -r.pose[2];
-      g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = c; g.strokeStyle = '#0b0f14'; g.lineWidth = 2;
-      g.beginPath(); g.moveTo(14, 0); g.lineTo(-9, 8); g.lineTo(-9, -8); g.closePath(); g.fill(); g.stroke(); g.restore();
-      g.fillStyle = c; g.font = '12px system-ui'; g.fillText(n + ' ' + (MODE_KO[r.mode] || r.mode), x + 12, y - 10);
-    }
+  if (r.area) { path(r.area); g.fillStyle = c + '22'; g.fill(); g.strokeStyle = c; g.lineWidth = 2; g.stroke(); }
+  const DC = '#fb923c';
+  if (r.door) {
+    path(r.door); g.fillStyle = DC + '44'; g.fill(); g.setLineDash([7, 4]); g.strokeStyle = DC; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
+    const cx = r.door.reduce((a, p) => a + p[0], 0) / r.door.length, cy = r.door.reduce((a, p) => a + p[1], 0) / r.door.length;
+    const [tx, ty] = P(cx, cy); g.fillStyle = DC; g.font = F(13, true); g.fillText('문', tx - 6 * k, ty + 5 * k);
   }
-  // 10-19: what each robot sees right now (small dots in the robot colour)
-  for (const [n, r] of Object.entries(S.robots || {})) {
-    g.fillStyle = n === '1091' ? '#60a5fa' : '#fbbf24';
-    for (const q of (r.seen_live || [])) { const [x, y] = P(q[0], q[1]); g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); }
+  if (r.door_stop) {
+    const [x, y] = P(r.door_stop[0], r.door_stop[1]), a = -r.door_stop[2];
+    g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = DC;
+    g.beginPath(); g.moveTo(0, -7); g.lineTo(7, 0); g.lineTo(0, 7); g.lineTo(-7, 0); g.closePath(); g.fill();
+    g.rotate(a); g.strokeStyle = DC; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(8, 0); g.lineTo(22, 0); g.lineTo(17, -4); g.moveTo(22, 0); g.lineTo(17, 4); g.stroke(); g.restore();
+    g.fillStyle = DC; g.font = F(11); g.fillText('문앞', x + 9 * k, y + 16 * k);
   }
-  if (S.person) {
-    // the coordinator's person estimate; faded when it has not been updated for > 3 s
+  (r.patrol_points || []).forEach(p => { const [x, y] = P(p[0], p[1]); g.fillStyle = c; g.beginPath(); g.arc(x, y, 2.5, 0, 7); g.fill(); });
+  if (r.goal) {
+    const [x, y] = P(r.goal[0], r.goal[1]); g.strokeStyle = c; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(x - 6, y - 6); g.lineTo(x + 6, y + 6); g.moveTo(x + 6, y - 6); g.lineTo(x - 6, y + 6); g.stroke();
+  }
+  if (r.pose) {
+    const [x, y] = P(r.pose[0], r.pose[1]), a = -r.pose[2];
+    g.save(); g.translate(x, y); g.scale(k, k); g.rotate(a); g.fillStyle = c;
+    g.strokeStyle = r.no_forward ? DC : '#0b0f14'; g.lineWidth = r.no_forward ? 3 : 2;
+    g.beginPath(); g.moveTo(14, 0); g.lineTo(-9, 8); g.lineTo(-9, -8); g.closePath(); g.fill(); g.stroke(); g.restore();
+    g.fillStyle = c; g.font = F(12, true);
+    g.fillText(n + ' ' + (MODE_KO[r.mode] || r.mode) + (r.no_forward ? ' · 문앞 정지' : ''), x + 12 * k, y - 10 * k);
+  }
+  g.fillStyle = c;
+  for (const q of (r.seen_live || [])) { const [x, y] = P(q[0], q[1]); g.beginPath(); g.arc(x, y, 4 * k, 0, 7); g.fill(); }
+  if (S.person && S.person_frame === n) {
     const [x, y] = P(S.person[0], S.person[1]), age = S.person_age_s || 0, old = age > 3;
     g.globalAlpha = old ? 0.35 : 1.0;
-    g.fillStyle = '#f87171'; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill();
+    g.fillStyle = '#f87171'; g.beginPath(); g.arc(x, y, 8 * k, 0, 7); g.fill();
     g.strokeStyle = '#0b0f14'; g.lineWidth = 2; g.stroke();
     g.globalAlpha = 1.0;
-    g.fillStyle = '#f87171'; g.font = '11px system-ui';
-    g.fillText(old ? `${age.toFixed(0)} s 전` : `${age.toFixed(1)} s`, x + 10, y + 4);
+    g.fillStyle = '#f87171'; g.font = F(11);
+    g.fillText(old ? `${age.toFixed(0)} s 전` : `${age.toFixed(1)} s`, x + 10 * k, y + 4 * k);
   }
+  const note = el.querySelector('[data-k="mapnote"]');
+  if (note) note.textContent = [r.door ? '' : '문 구역 없음', r.door_stop ? '' : '문앞 스테이션 없음', r.map_meta ? '' : '지도 없음']
+    .filter(Boolean).join(' · ');
+}
+function draw() {
+  if (!S) return;
+  document.querySelectorAll('.mapcard').forEach(el => { const n = el.dataset.robot, r = S.robots[n]; if (r) drawFloor(n, r, el); });
 }
 
 // 10-20: acquire progress from s3_coord ('moving to the hand-over point (3.1 m)' / 'arrived (1.8 m), looking')
-function acqKo(a) {
-  return esc(a).replace('moving to the hand-over point', '인계 지점으로 이동 중')
-    .replace('arrived', '도착').replace('person seen', '사람 보임').replace('looking', '사람 찾는 중')
-    .replace('no pose', '위치 없음');
-}
+function acqKo(a) { return esc(a); }   // DJ: 판정 서버가 '문앞으로 이동 3.1 m' / '문앞 대기 12/20 s' 로 보냄
 function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function areaCell(r) {
   const m = r.area_meta || {}, saved = m.saved || [], on = m.on || [];
@@ -421,7 +472,6 @@ function areaCell(r) {
 function fmt(v, d = 2) { return v == null ? '–' : (typeof v === 'number' ? v.toFixed(d) : v); }
 
 // 11-09: 로봇 상태 패널 (항목명 | 값 2열, 숫자 고정폭, 상태는 작은 태그)
-const ROBOT_LABEL = { '1091': 'Robot 1 (1091)', '1116': 'Robot 2 (1116)' };
 function tag(text, kind) { return `<span class="tg ${kind || ''}">${esc(text)}</span>`; }
 function robotPanel(n, r) {
   const sc = r.scanner || {}, b = r.body || {}, p = S.params || {}, locMin = p.loc_min != null ? p.loc_min : 0.3;
@@ -433,6 +483,12 @@ function robotPanel(n, r) {
   if (r.area && m.type === 'speed' && m.speed_percent !== 100) area += `<div class="warnc">속도 ${m.speed_percent}% — 100%로 바꾸세요</div>`;
   if (on.length > 1) area += `<div class="bad">[사용] 켜진 영역 ${on.length}개 — 첫 번째만 사용</div>`;
   if (saved.length > 1) area += `<div class="mu sm">저장됨: ${saved.map(esc).join(' · ')}</div>`;
+  // DJ: 문 구역·문앞 스테이션
+  const door = (r.door ? `${esc(r.door_zone)} <span class="mu sm">(${r.door.length}점)</span>`
+                       : `<span class="bad">없음</span> <span class="mu">'${esc(r.door_zone)}' 구역(감속 100%)</span>`) + '<br>' +
+    (r.door_stop ? `${esc(r.door_station)} <span class="num mu sm">(${fmt(r.door_stop[0])}, ${fmt(r.door_stop[1])})</span>`
+                 : `<span class="bad">없음</span> <span class="mu">'${esc(r.door_station)}' 스테이션</span>`) +
+    (r.no_forward ? `<div class="tags">${tag('문앞 정지 — 전진 금지', 'warn')}</div>` : '');
   // 위치·일치도
   const pose = r.pose ? `<span class="num">x ${fmt(r.pose[0])}&ensp;y ${fmt(r.pose[1])}&ensp;θ ${fmt(r.pose[2])}</span>` : '<span class="mu">–</span>';
   const loc = r.loc, pct = loc == null ? 0 : Math.max(0, Math.min(1, loc)) * 100, locOk = loc != null && loc >= locMin;
@@ -456,10 +512,10 @@ function robotPanel(n, r) {
     tag(`사람 ${(sc.persons || []).length}명`) + (sc.dry_run ? tag('DRY-RUN', 'warn') : tag('EXECUTE', 'ok')) +
     (sc.prox_hold ? tag('근접 정지', 'warn') : '') + (sc.escape ? tag('회피', 'warn') : '') + '</div>';
   return `<section class="rb" style="--rc:${COLORS[n]}">
-    <div class="rb-h"><span class="rb-n">${ROBOT_LABEL[n] || esc(n)}</span>
+    <div class="rb-h"><span class="rb-n">${esc(label(n))}</span>
       <span class="md md-${r.mode}">${MODE_KO[r.mode] || esc(r.mode)}</span></div>
     ${r.acquire ? `<div class="rb-acq">${acqKo(r.acquire)}</div>` : ''}
-    <div class="kv">${row('영역', area)}${row('위치', pose)}
+    <div class="kv">${row('영역', area)}${row('문', door)}${row('위치', pose)}
       ${row('자세', posture)}</div>
   </section>`;
 }
@@ -467,7 +523,12 @@ function render() {
   const run = document.getElementById('run'), nav = document.getElementById('nav');
   run.textContent = S.running ? '실행 중' : '정지'; run.className = 'chip ' + (S.running ? 'on' : 'off');
   nav.textContent = S.nav ? 'Nav2 이동 ON' : 'Nav2 이동 OFF (리허설)'; nav.className = 'chip ' + (S.nav ? 'on' : 'off');
-  document.getElementById('owner').textContent = '담당: ' + (S.owner || '없음');
+  ensureLayout();
+  document.getElementById('owner').textContent = '담당: ' + (S.owner ? label(S.owner) : '없음');
+  {   // DJ: 인계 진행 줄
+    const hb = document.getElementById('hoBar'), ho = S.handover;
+    hb.textContent = ho ? `인계 #${ho.n}  ${label(ho.from)} → ${label(ho.to)}  ·  ${(S.door_note || {})[ho.to] || ''}  ·  인계 후 ${fmt(ho.since_s, 0)} s` : '';
+  }
   document.getElementById('hand').textContent = '인계 시도 ' + S.handoffs + '회 · 성공 ' + (S.handoffs_ok || 0) + '회' + (S.handoff_pending ? ' (1건 확인 중)' : '');
   // 11-09: ⓪ 점검 → ① 추적 → ② Nav2 → ③ 자세 → ④ 시작. 앞 단계가 모두 ✔ 여야 다음 버튼이 눌림 (끄기·정지는 항상)
   const st = stepState(), r1 = st.s0, r2 = r1 && st.s1, r3 = r2 && st.s2, r4 = r3 && st.s3;
@@ -482,7 +543,7 @@ function render() {
   if (S.running) setBtn('btnRun', '④ 정지', true, true);
   else setBtn('btnRun', '④ 시작', r4, false, r4 ? '' : '③ 자세준비 두 로봇 ✔ 가 먼저');
   renderPrep();
-  document.getElementById('robots').innerHTML = Object.entries(S.robots).map(([n, r]) => robotPanel(n, r)).join('');
+  document.getElementById('robots').innerHTML = entries().map(([n, r]) => robotPanel(n, r)).join('');
   try { renderLive(); } catch (e) { console.error('renderLive', e); }   // 아래 칸 오류가 위 화면을 멈추지 않게
 }
 // 11-10: 요청이 겹치지 않게 (앞 응답이 오기 전엔 다음 요청 안 보냄), 실패해도 직전 화면 유지, 3 s 넘게 응답 없으면 아래 칸 흐리게
@@ -528,13 +589,13 @@ async function pullLog() {
     box.innerHTML = `<div class="empty">${r.run ? '아직 로그 없음' : '④ 시작하면 이번 회차 로그가 여기에 실시간으로 뜹니다'}</div>`;
   }
   document.getElementById('lvLogSub').textContent = r.run
-    ? `${r.recording ? '● 기록 중 · ' : '정지 · '}${logN}줄 · /home/s3/runs/${r.run}/judge_events.jsonl` : '';
+    ? `${r.recording ? '● 기록 중 · ' : '정지 · '}${logN}줄 · /home/s3dj/runs/${r.run}/judge_events.jsonl` : '';
 }
 function renderLive() {
   const runs = S.runs || {}, L = runs.live || {}, rl = runs.last;
   // C 로봇 실시간
-  const names = Object.keys(S.robots || {}), R = L.robots || {};
-  const cell = (n, f) => names.map(x => `<td class="n">${f(R[x] || {}, x)}</td>`).join('');
+  const rn = names(), R = L.robots || {};
+  const cell = (n, f) => rn.map(x => `<td class="n">${f(R[x] || {}, x)}</td>`).join('');
   const fresh = (v, s) => v && v.age_s != null && v.age_s <= s;
   const rowsC = [
     ['위치', o => o.ros && o.ros.amcl ? `(${fmt(o.ros.amcl.x)}, ${fmt(o.ros.amcl.y)})` : '–'],
@@ -549,11 +610,11 @@ function renderLive() {
       return y.age_s != null && y.age_s <= 2 ? tag('정상', 'ok') : tag(y.age_s == null ? '요청 없음' : `요청 끊김 ${y.age_s.toFixed(0)} s`, 'err'); }],
   ];
   document.getElementById('lvRbBody').innerHTML =
-    `<tr><th></th>${names.map(x => `<th style="color:${COLORS[x] || 'var(--ink)'}">${esc(ROBOT_LABEL[x] || x)}</th>`).join('')}</tr>` +
+    `<tr><th></th>${rn.map(x => `<th style="color:${COLORS[x] || 'var(--ink)'}">${esc(label(x))}</th>`).join('')}</tr>` +
     rowsC.map(([k, f]) => `<tr><td class="k">${k}</td>${cell(null, f)}</tr>`).join('');
   document.getElementById('lvRbSub').textContent = runs.recording ? '위치·속도는 시험 중 수신' : (rl ? '위치·속도는 정지 직전 값' : '위치·속도는 시험 중에만 표시');
 }
-setInterval(() => { img.src = '/s3/map.png?' + Date.now(); }, 30000);
+setInterval(() => { for (const [n, o] of Object.entries(IMGS)) o.img.src = '/s3/map.png?robot=' + encodeURIComponent(n) + '&t=' + Date.now(); }, 30000);
 
 // ---- 11-09: camera panels — latest frame the robot sent to the person VisionAI server (:8011) + its bbox/conf
 // GET http://<this host>:8011/view/<robot> -> {jpeg_b64, detections:[{xyxy,conf,id}], fps(server received), infer_ms, age_s}
@@ -591,7 +652,8 @@ function camLoop(el) {
   async function once() {
     if (!el.classList.contains('open')) return;
     try {
-      const r = await fetch(VIEW + n, { cache: 'no-store' });
+      const vn = (S && S.robots && S.robots[n] && S.robots[n].view_name) || n;   // DJ: 1124 는 VisionAI 에서 IP 이름
+      const r = await fetch(VIEW + encodeURIComponent(vn), { cache: 'no-store' });
       if (r.status === 404) {
         stat.textContent = '영상 없음';
         note.textContent = '아직 받은 영상이 없음 — 로봇이 run_scan.sh --s3 로 서버 추론 중일 때 보입니다';
@@ -611,7 +673,7 @@ function camLoop(el) {
   }
   (async function run() { await once(); setTimeout(run, CAM_PERIOD_MS); })();
 }
-document.querySelectorAll('.cam').forEach(el => {
+function initCam(el) {     // DJ: ensureLayout 이 카메라 칸을 만든 뒤 부른다
   const n = el.dataset.robot;
   setOpen(el, camState(n) !== 'closed');
   el.querySelector('.camhead').onclick = () => {
@@ -619,7 +681,7 @@ document.querySelectorAll('.cam').forEach(el => {
     setOpen(el, open); camSave(n, open ? 'open' : 'closed');
   };
   camLoop(el);
-});
+}
 </script>
 </body>
 </html>

@@ -414,6 +414,7 @@ class Brain:
         self.ho_pending = None
         self.tags = {n: [] for n in self.names}       # 다음 /s3/report 답장의 HTTP 상태 문구 (Wireshark)
         self.door_note = {n: '' for n in self.names}  # 화면: '문앞으로 이동 6.2 m' / '문앞 대기 12/20 s'
+        self.blocked_t = None           # 마지막 'handoff_blocked' 기록 시각
 
     def reset_handoffs(self):
         old = (self.handoffs, self.handoffs_ok)
@@ -475,10 +476,22 @@ class Brain:
         """A sighting this robot may react to: inside its patrol area, or near its door."""
         return self._inside(pt, v.get('area')) or self._near(pt, v.get('door'), self.p['door_near_m'])
 
-    def _handover(self, o, now, why):
-        """Owner o's person left through o's door -> the other robot goes to its own door."""
-        others = [n for n in self.names if n != o]
-        to = others[0] if others else None
+    def _receiver(self, o, views):
+        """판교처럼 받는 로봇이 쓸 수 있을 때만 인계: 사용 가능(hold 아님) + 자기 층 문앞 스테이션 있음."""
+        for n in self.names:
+            if n != o and views[n].get('available') and views[n].get('door_stop') and self.modes[n] != 'hold':
+                return n
+        return None
+
+    def _blocked(self, o, now, why):
+        """사람은 문 밖으로 나갔는데 받을 로봇이 없음 -> 인계 시도로 세지 않고(판교와 같음) 기록만, 한 번씩."""
+        if self.blocked_t is None or now - self.blocked_t > 5.0:
+            self.log('handoff_blocked', f'{o}: {why} but no robot can take it '
+                                        f'({", ".join(f"{n}: {self.why.get(n) or self.modes[n]}" for n in self.names if n != o)})')
+        self.blocked_t = now
+
+    def _handover(self, o, now, why, to):
+        """Owner o's person left through o's door -> robot `to` goes to its own door."""
         self.handoffs += 1
         self.log('handoff', f'#{self.handoffs} {o} -> {to}: {why}')
         self._ho_fail('next handover before it tracked')
@@ -618,14 +631,23 @@ class Brain:
             if self.door_since is None:
                 self.door_since = now
             if now - self.door_since >= p['door_hold_s']:
-                return self._handover(o, now, f'person in the door area for {p["door_hold_s"]:.0f} s '
-                                              f'at ({self.est[0]:.2f}, {self.est[1]:.2f})')
+                why = f'person in the door area for {p["door_hold_s"]:.0f} s at ({self.est[0]:.2f}, {self.est[1]:.2f})'
+                to = self._receiver(o, views)
+                if to is None:
+                    self._blocked(o, now, why)
+                else:
+                    return self._handover(o, now, why, to)
         elif fresh:
             self.door_since = None
         # ② 문 근처에서 마지막으로 보이고 door_lost_s 동안 안 보임
         if (door and self.near_door_t is not None and self.est_t is not None and self.est_t <= self.near_door_t
                 and now - self.near_door_t >= p['door_lost_s']):
-            return self._handover(o, now, f'lost the person {p["door_lost_s"]:.0f} s after seeing it near the door')
+            why = f'lost the person {p["door_lost_s"]:.0f} s after seeing it near the door'
+            to = self._receiver(o, views)
+            if to is None:
+                self._blocked(o, now, why)
+            else:
+                return self._handover(o, now, why, to)
 
         # ---- lost (판교 그대로)
         ll = self.last_locked.get(o)
@@ -665,6 +687,8 @@ class RobotLink:
         self.zone_name = cfg['zone']
         # DJ: 층·문 구역·문앞 스테이션 (그 로봇 WMC 에서 이름으로 찾는다)
         self.floor = cfg.get('floor') or name
+        self.label = cfg.get('label') or name          # DJ: 화면 표시 (1124 = Robot 1 = 판교 1091 자리)
+        self.view_name = cfg.get('view_name') or name  # DJ: VisionAI :8011 /view/<이름> (1124 는 IP 로 잡힘)
         self.door_name = cfg.get('door_zone') or f'S3 {name} 문'
         self.stop_name = cfg.get('door_station') or f'S3 {name} 문앞'
         self.door = None            # [[x, y], ..] door polygon
@@ -1410,7 +1434,7 @@ class Coordinator:
                     'mode': self.brain.modes[n], 'why': self.brain.why.get(n, ''),
                     'acquire': self.brain.door_note.get(n, ''),     # DJ: 문앞 이동/대기 상태 (화면 호환 키)
                     'door_note': self.brain.door_note.get(n, ''),
-                    'floor': r.floor, 'door': r.door, 'door_stop': r.door_stop, 'door_meta': r.door_meta,
+                    'floor': r.floor, 'label': r.label, 'view_name': r.view_name, 'door': r.door, 'door_stop': r.door_stop, 'door_meta': r.door_meta,
                     'door_zone': r.door_name, 'door_station': r.stop_name, 'no_forward': r.no_forward,
                     'map_meta': (r.state or {}).get('map_meta'),
                     'odom_guard': (r.state or {}).get('odom_guard'),
@@ -1448,7 +1472,8 @@ class Coordinator:
             pc = dict(self.precheck_res) if self.precheck_res else None
             if pc:
                 pc['age_s'] = round(now - pc['t'], 1)
-            return {'t': now, **b, 'nav': self.nav_enabled, 'robots': robots, 'map_meta': meta,
+            # DJ: 'order' = 설정 순서 (브라우저는 '1124','1116' 같은 숫자 키를 작은 수부터 정렬해 버린다)
+            return {'t': now, **b, 'nav': self.nav_enabled, 'robots': robots, 'order': list(self.robots), 'map_meta': meta,
                     'precheck': pc, 'precheck_busy': self.precheck_busy, 'runs': self.recorder.snapshot(),
                     'params': self.brain.p, 'events': list(self.events)[-40:]}
 

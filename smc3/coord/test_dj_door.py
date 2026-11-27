@@ -130,6 +130,38 @@ class DoorHandover(unittest.TestCase):
         self.assertEqual(s.b.handoffs, 0)
 
 
+class ReceiverNotReady(unittest.TestCase):
+    """판교처럼: 받는 로봇이 못 받으면 인계하지 않고 시도로 세지 않는다."""
+
+    def test_receiver_unavailable(self):
+        s = Sim()
+        s.run(0.2, s24=[IN_24], lk24=IN_24, av16=False)
+        s.run(1.6, s24=[DOOR_IN_24], lk24=DOOR_IN_24, av16=False)
+        self.assertEqual(s.b.handoffs, 0)
+        self.assertEqual(s.b.owner, '1124')
+        self.assertIn('handoff_blocked', s.kinds())
+
+    def test_receiver_without_door_station(self):
+        s = Sim()
+        s.b.step(s.t, {'1124': view(AREA_24, DOOR_24, STOP_24, s.pose['1124'], [IN_24], IN_24),
+                       '1116': view(AREA_16, DOOR_16, None, s.pose['1116'])})
+        for _ in range(10):
+            s.t += 0.2
+            s.b.step(s.t, {'1124': view(AREA_24, DOOR_24, STOP_24, s.pose['1124'], [DOOR_IN_24], DOOR_IN_24),
+                           '1116': view(AREA_16, DOOR_16, None, s.pose['1116'])})
+        self.assertEqual(s.b.handoffs, 0)
+        self.assertIn('handoff_blocked', s.kinds())
+
+    def test_blocked_then_receiver_ready_hands_over(self):
+        s = Sim()
+        s.run(0.2, s24=[IN_24], lk24=IN_24, av16=False)
+        s.run(1.6, s24=[DOOR_IN_24], lk24=DOOR_IN_24, av16=False)
+        self.assertEqual(s.b.handoffs, 0)
+        s.run(3.2, s24=[DOOR_IN_24], lk24=DOOR_IN_24)     # 1116 이 3 s 정상 -> 순찰 -> 받을 수 있음
+        self.assertEqual(s.b.handoffs, 1)
+        self.assertEqual(s.b.modes['1116'], 'go_door')
+
+
 class Receiver(unittest.TestCase):
     def handover(self, s):
         s.run(0.2, s24=[IN_24], lk24=IN_24)

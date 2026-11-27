@@ -31,11 +31,11 @@ REMOTE_RE = re.compile(r'^\s*(REMOTE \d|REMOTE DETECTOR|YOLO \d|VisionAI \d)|FAL
 ROBOT_MARGIN_S = 1.0          # 로봇 시계가 smc3 보다 약 0.75 s 빠름 -> 구간 앞뒤 1 s 여유
 TIMELINE_TAG_W = 13          # 'VisionAI 1091'
 
-# 로봇에서 실행: ~/yolo/logs/s3_*.log 중 구간 [t0, t1] 의 줄만 출력 (읽기만). argv: t0 t1 [logdir]
+# 로봇에서 실행 (DJ: ~/yolo_dj/logs): ~/yolo_dj/logs/s3_*.log 중 구간 [t0, t1] 의 줄만 출력 (읽기만). argv: t0 t1 [logdir]
 ROBOT_SLICE_SCRIPT = r'''
 import glob, os, re, sys
 t0, t1 = float(sys.argv[1]), float(sys.argv[2])
-d = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser('~/yolo/logs')
+d = sys.argv[3] if len(sys.argv) > 3 else os.path.expanduser('~/yolo_dj/logs')
 pat = re.compile(r'\] \[(?:DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\] \[(\d+(?:\.\d+)?)\]')
 files = [f for f in glob.glob(os.path.join(d, 's3_*.log')) if not os.path.islink(f) and os.path.getmtime(f) >= t0]
 files.sort(key=os.path.getmtime)
