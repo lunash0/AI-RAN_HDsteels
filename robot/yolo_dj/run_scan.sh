@@ -43,7 +43,7 @@ set -uo pipefail
 
 # Same scripts on every robot; the docker image and the ROS middleware differ (built per robot).
 case "$(hostname)" in
-  *1124) DEFAULT_IMAGE=ai-worker-yolo:1124; DEFAULT_RMW=rmw_zenoh_cpp ;;     # DJ: ROBOTIS 2.0.2 = rmw_zenoh
+  *1124) DEFAULT_IMAGE=ai-worker-yolo:1124; DEFAULT_RMW=rmw_zenoh_cpp; PY_EXTRA=/opt/venv/lib/python3.12/site-packages ;;     # DJ: ROBOTIS 2.0.2 = rmw_zenoh
   *1116) DEFAULT_IMAGE=ai-worker-yolo:1116; DEFAULT_RMW=rmw_fastrtps_cpp ;;
   *)     DEFAULT_IMAGE=ai-worker-yolo:1.0;  DEFAULT_RMW=rmw_fastrtps_cpp ;;
 esac
@@ -52,6 +52,9 @@ NAME="${NAME:-yolo_dj_detector}"
 WORKDIR="${WORKDIR:-/home/robotis/yolo_dj}"
 TOPIC="/zed/zed_node/left/image_rect_color"
 RMW="${RMW:-$DEFAULT_RMW}"
+# DJ: 1124 는 colcon 이 만든 실행 파일이 /usr/bin/python3 로 도는데 torch·ultralytics 는 /opt/venv 에만 있다
+#     -> 1124 만 venv site-packages 를 PYTHONPATH 뒤에 붙인다 (1091·1116 이미지는 원래대로)
+PY_EXTRA="${PY_EXTRA:-}"
 DOMAIN=30
 NOVNC_PORT="${NOVNC_PORT:-8090}"
 VIEW_URL="http://$(hostname -I 2>/dev/null | awk '{print $1}'):${NOVNC_PORT}"
@@ -263,6 +266,7 @@ run_container() {
       export YOLO_CONFIG_DIR=/workspace/.ultralytics
       source /opt/ros/jazzy/setup.bash
       source install/setup.bash
+      [ -n \"$PY_EXTRA\" ] && export PYTHONPATH=\"\$PYTHONPATH:$PY_EXTRA\"
       exec ros2 launch yolo_detector base_scanner.launch.py ${ARGS[*]}"
 }
 

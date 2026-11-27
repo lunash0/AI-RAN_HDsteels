@@ -10,7 +10,7 @@ Default is dry-run. execute:=true rotates the ENTIRE ROBOT.
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, SetEnvironmentVariable
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import EnvironmentVariable, LaunchConfiguration, PythonExpression
 from launch.actions import ExecuteProcess
 from launch_ros.actions import Node
 
@@ -46,7 +46,9 @@ def _scanner_node(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        SetEnvironmentVariable('RMW_IMPLEMENTATION', 'rmw_fastrtps_cpp'),
+        # DJ 2026-11-27: 이미 지정된 RMW 를 따른다 (1124 = rmw_zenoh_cpp, run_scan.sh 가 넘김). 없을 때만 판교 기본 Fast DDS.
+        #   판교 원본은 rmw_fastrtps_cpp 고정이라 1124 에서 노드가 Fast DDS 로 떠 zenoh 토픽을 하나도 못 받았다.
+        SetEnvironmentVariable('RMW_IMPLEMENTATION', EnvironmentVariable('RMW_IMPLEMENTATION', default_value='rmw_fastrtps_cpp')),
         SetEnvironmentVariable('ROS_DOMAIN_ID', '30'),
         SetEnvironmentVariable('HOME', '/root'),
         SetEnvironmentVariable('YOLO_CONFIG_DIR', '/workspace/.ultralytics'),
