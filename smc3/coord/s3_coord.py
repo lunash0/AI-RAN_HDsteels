@@ -126,6 +126,15 @@ DEFAULT_PARAMS = {
     'door_step_m': 0.2,           # 전진 금지 판단: 이만큼 앞으로 가면 문에 더 가까워지는지
     'door_regoal_s': 3.0,         # go_door 목표가 끝났는데 도착 못 했으면 이 간격으로 다시 보냄
     'reclaim_margin_m': 0.2,      # 넘긴 로봇이 되찾으려면 사람이 자기 영역 안으로 이만큼 들어와야 함
+    # DJ 2026-11-27 3층 1116: 기록한 선로 위에서만 (robots.<n>.rail). 선로가 있는 로봇은 '영역' 대신 '문 구역 밖 = 자기 층'
+    'rail_step_m': 0.25,          # 선로 점 간격
+    'rail_keep_m': 1.0,           # 문 구역에서 이 거리 안쪽 선로는 순찰·추적 전진에 안 씀
+    'rail_carrot_m': 1.0,         # 순찰 목표 = 로봇보다 이만큼 앞의 선로 점 (최대)
+    'rail_chord_tol_m': 0.08,     # ... 로봇->목표 직선이 선로에서 이만큼 넘게 벗어나면 목표를 더 가깝게 (꺾이는 곳)
+    'rail_end_m': 0.3,            # 선로 끝에서 이만큼 안이면 돌아선다 (왕복)
+    'rail_view_deg': 40.0,        # 추적: 사람이 선로 방향에서 이 각도 안이면 선로 방향을 보고 선로 따라 전진
+    'rail_face_deg': 15.0,        # 추적: 선로 방향과 이 각도 안일 때만 전진 (그 밖은 제자리 회전)
+    'rail_off_m': 0.3,            # 추적: 로봇이 선로에서 이만큼 넘게 벗어나 있으면 전진 금지
 }
 DONE_NAV = ('idle', 'succeeded', 'canceled', 'failed')
 
@@ -358,6 +367,130 @@ def map_to_base(pose, mx, my):
     return (c * dx + s * dy, -s * dx + c * dy)
 
 
+def _wrap(a):
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+class Rail:
+    """DJ 2026-11-27 (3층 1116): 사용자가 수동 주행으로 기록한 순찰 선로 (s3_coord.json robots.<n>.rail).
+
+    기록 점(0.2 m 간격)을 이동 평균으로 다듬고 step 간격으로 다시 찍은 꺾은선. s = 선로 시작부터 거리.
+    문 구역(doors)에서 keep_m 안쪽 구간은 쓰지 않는다 -> [smin, smax] 만 순찰·추적 전진에 쓴다.
+    """
+
+    def __init__(self, pts, doors=(), step=0.25, smooth=5, keep_m=1.0):
+        pts = [(float(p[0]), float(p[1])) for p in pts]
+        k = max(0, int(smooth) // 2)
+        if len(pts) > 2 * k + 1 and k:
+            sm = [pts[0]]
+            for i in range(1, len(pts) - 1):
+                lo, hi = max(0, i - k), min(len(pts), i + k + 1)
+                w = pts[lo:hi]
+                sm.append((sum(q[0] for q in w) / len(w), sum(q[1] for q in w) / len(w)))
+            sm.append(pts[-1])
+            pts = sm
+        cum = [0.0]
+        for i in range(len(pts) - 1):
+            cum.append(cum[-1] + math.dist(pts[i], pts[i + 1]))
+        L = cum[-1]
+        self.p = []
+        n = max(1, int(L / step))
+        j = 0
+        for m in range(n + 1):
+            s = min(L, m * L / n)
+            while j < len(pts) - 2 and cum[j + 1] < s:
+                j += 1
+            seg = max(1e-9, cum[j + 1] - cum[j]) if len(pts) > 1 else 1.0
+            t = 0.0 if len(pts) < 2 else (s - cum[j]) / seg
+            a, b = pts[j], pts[min(j + 1, len(pts) - 1)]
+            self.p.append((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
+        self.step = L / n if n else step
+        self.L = L
+        self.set_doors(doors, keep_m)
+
+    def set_doors(self, doors, keep_m):
+        self.doors_key = json.dumps(doors)
+        ok = [all(not point_in_poly(q[0], q[1], d) and dist_to_edges(q[0], q[1], d) >= keep_m for d in doors or ())
+              for q in self.p]
+        good = [i for i, v in enumerate(ok) if v]
+        self.imin, self.imax = (good[0], good[-1]) if good else (0, len(self.p) - 1)
+        self.smin, self.smax = self.imin * self.step, self.imax * self.step
+
+    def at(self, s):
+        s = max(0.0, min(self.L, s))
+        i = min(len(self.p) - 2, int(s / self.step)) if len(self.p) > 1 else 0
+        if len(self.p) < 2:
+            return self.p[0]
+        t = (s - i * self.step) / self.step
+        a, b = self.p[i], self.p[i + 1]
+        return (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+
+    def tangent(self, s, direction=1, look=0.5):
+        """Heading of travel at s going `direction` (+1 = growing s), over the next `look` m."""
+        a = self.at(s)
+        b = self.at(s + direction * look)
+        if math.dist(a, b) < 1e-3:
+            a, b = self.at(s - direction * look), a
+        return math.atan2(b[1] - a[1], b[0] - a[0])
+
+    def carrot(self, s, d, cmax, tol):
+        """How far ahead (<= cmax) a goal can be so the straight line robot -> goal stays within tol of the rail
+        (shorter around bends: Nav2 drives roughly straight to the goal and would cut the corner)."""
+        a = self.at(s)
+        c = cmax
+        while c > self.step:
+            b = self.at(s + d * c)
+            L = math.dist(a, b) or 1e-9
+            dev = max(abs((b[0] - a[0]) * (a[1] - q[1]) - (a[0] - q[0]) * (b[1] - a[1])) / L
+                      for q in (self.at(s + d * c * k / 8.0) for k in range(1, 8)))
+            if dev <= tol:
+                return c
+            c *= 0.75
+        return self.step
+
+    def project(self, x, y):
+        """(s, distance from the rail) of the nearest rail point."""
+        best = (0.0, float('inf'))
+        for i in range(len(self.p) - 1):
+            a, b = self.p[i], self.p[i + 1]
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L2 = dx * dx + dy * dy or 1e-9
+            t = max(0.0, min(1.0, ((x - a[0]) * dx + (y - a[1]) * dy) / L2))
+            d = math.hypot(x - a[0] - t * dx, y - a[1] - t * dy)
+            if d < best[1]:
+                best = ((i + t) * self.step, d)
+        return best
+
+    def used(self):
+        return [[round(q[0], 3), round(q[1], 3)] for q in self.p[self.imin:self.imax + 1]]
+
+
+def rail_track(rail, pose, person, p):
+    """DJ: tracking on the rail (3층 1116). -> (face, fwd, why)
+    face = angle to turn to (base_link, + = left); fwd = forward allowed.
+      person within rail_view_deg of the rail direction toward them -> face that rail direction, forward allowed
+      (robot within rail_off_m of the rail, not past the usable end, facing within rail_face_deg);
+      otherwise (beside / behind) -> face the person, turn only."""
+    x, y, yaw = pose
+    s, off = rail.project(x, y)
+    if person is None:
+        return None, False, 'no person estimate'
+    sp, _ = rail.project(person[0], person[1])
+    d = 1 if sp >= s else -1
+    h = rail.tangent(s, d)
+    bp = math.atan2(person[1] - y, person[0] - x)
+    if abs(_wrap(bp - h)) <= math.radians(p['rail_view_deg']):
+        face = _wrap(h - yaw)
+        if off > p['rail_off_m']:
+            return face, False, f'{off:.2f} m off the rail'
+        if (d > 0 and s >= rail.smax) or (d < 0 and s <= rail.smin):
+            return face, False, 'end of the rail (door)'
+        if abs(face) > math.radians(p['rail_face_deg']):
+            return face, False, 'turning to the rail direction'
+        return face, True, ''
+    return _wrap(bp - yaw), False, 'person beside / behind: turn only'
+
+
 def inside_toward(pt, poly, target=None):
     """pt if it lies inside poly, else the first point on the way to target (default centroid) that does."""
     if point_in_poly(pt[0], pt[1], poly):
@@ -472,9 +605,24 @@ class Brain:
     def _near(pt, poly, d):
         return bool(poly) and depth_inside(pt[0], pt[1], poly) >= -d
 
+    @staticmethod
+    def _doors(v):
+        """DJ: the floor's door polygons (3층 1116 = 문 A, 문 B; 2층 1124 = one)."""
+        return v.get('doors') or ([v['door']] if v.get('door') else [])
+
+    def _mine(self, v, pt, margin=0.0):
+        """DJ: the person is on this robot's floor. Rail robot (3층): anywhere outside its door areas.
+        Area robot (2층): inside its patrol area (by margin)."""
+        if v.get('rail'):
+            return not any(self._inside(pt, d) for d in self._doors(v))
+        return self._inside(pt, v.get('area'), margin)
+
+    def _near_door(self, v, pt):
+        return any(self._near(pt, d, self.p['door_near_m']) for d in self._doors(v))
+
     def _relevant(self, v, pt):
-        """A sighting this robot may react to: inside its patrol area, or near its door."""
-        return self._inside(pt, v.get('area')) or self._near(pt, v.get('door'), self.p['door_near_m'])
+        """A sighting this robot may react to: on its floor (area / outside the doors), or near its door."""
+        return self._mine(v, pt) or self._near_door(v, pt)
 
     def _receiver(self, o, views):
         """판교처럼 받는 로봇이 쓸 수 있을 때만 인계: 사용 가능(hold 아님) + 자기 층 문앞 스테이션 있음."""
@@ -567,7 +715,7 @@ class Brain:
         ho = self.ho_pending
         if ho and self.modes.get(ho['from']) == 'patrol':
             f, vf = ho['from'], views[ho['from']]
-            back = [pt for pt, _ in seen[f] if self._inside(pt, vf.get('area'), p['reclaim_margin_m'])]
+            back = [pt for pt, _ in seen[f] if self._mine(vf, pt, p['reclaim_margin_m'])]
             if back:
                 self._ho_fail(f'the person came back to {f}\'s floor')
                 if self.owner == ho['to'] and self.modes[ho['to']] in ('go_door', 'wait_door'):
@@ -581,7 +729,7 @@ class Brain:
             for n in self.names:
                 if self.modes[n] == 'hold':
                     continue
-                own = [pt for pt, _ in seen[n] if self._inside(pt, views[n].get('area'))]
+                own = [pt for pt, _ in seen[n] if self._mine(views[n], pt)]
                 if own:
                     self._track(n, own[0], now, f'saw a person in its area at ({own[0][0]:.2f}, {own[0][1]:.2f})')
                     self.log('assign', f'owner {n} (tracking)')
@@ -622,12 +770,12 @@ class Brain:
                                                      if self.est is None or math.hypot(pt[0] - self.est[0], pt[1] - self.est[1]) <= p['est_update_m']]
         if own:
             self.est, self.est_t, self.est_frame = own[0], now, o
-            if self._near(self.est, v.get('door'), p['door_near_m']):
+            if self._near_door(v, self.est):
                 self.near_door_t = now
-        door = v.get('door')
+        door = self._doors(v)
         fresh = self.est is not None and self.est_t is not None and now - self.est_t <= 0.5
-        # ① 문 구역 안에 door_hold_s 이상
-        if door and fresh and self._inside(self.est, door):
+        # ① 문 구역 안에 door_hold_s 이상 (DJ: 문이 여러 개면 어느 문이든 -- 3층 문 A·B)
+        if door and fresh and any(self._inside(self.est, d) for d in door):
             if self.door_since is None:
                 self.door_since = now
             if now - self.door_since >= p['door_hold_s']:
@@ -691,7 +839,13 @@ class RobotLink:
         self.view_name = cfg.get('view_name') or name  # DJ: VisionAI :8011 /view/<이름> (1124 는 IP 로 잡힘)
         self.door_name = cfg.get('door_zone') or f'S3 {name} 문'
         self.stop_name = cfg.get('door_station') or f'S3 {name} 문앞'
-        self.door = None            # [[x, y], ..] door polygon
+        self.door = None            # [[x, y], ..] door polygon (the first one)
+        self.doors = []             # DJ 11-27: every switched-on door zone 'S3 <n> 문…' (3층 = 문 A, 문 B)
+        self.rail_file = cfg.get('rail')   # DJ 11-27: recorded patrol rail (json {'points': [[x, y, ..], ..]})
+        self.rail = None            # Rail
+        self.rail_err = ''
+        self.rail_face = None       # last face angle sent to base_scanner (rad, base_link) while tracking on the rail
+        self.rail_why = ''
         self.door_stop = None       # (x, y, yaw) door station
         self.door_meta = None
         self.no_forward = False     # last door-limit flag sent to base_scanner
@@ -755,6 +909,16 @@ class Coordinator:
         # Nav2 HTTP calls run on their own thread: never block reports while holding the lock
         self._navq = queue.Queue()
         threading.Thread(target=self._nav_worker, daemon=True).start()
+        for r in self.robots.values():                     # DJ 11-27: recorded patrol rail
+            if r.rail_file:
+                path = r.rail_file if os.path.isabs(r.rail_file) else os.path.join(cfg.get('_dir', '.'), r.rail_file)
+                try:
+                    pts = json.load(open(path, encoding='utf-8'))['points']
+                    r.rail = Rail(pts, (), self.brain.p['rail_step_m'], keep_m=self.brain.p['rail_keep_m'])
+                    self._event('rail', f'{r.name}: rail {os.path.basename(path)} {len(pts)} points, {r.rail.L:.1f} m')
+                except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+                    r.rail_err = f'rail {path}: {e}'[:160]
+                    self._event('rail', f'{r.name}: {r.rail_err}')
         self.navs = {}
         for n, r in self.robots.items():
             if r.domain is None:
@@ -828,11 +992,15 @@ class Coordinator:
                     try:
                         db = http_json(r.wmc + '/api/db', timeout=2.0)
                         z, on, saved = pick_area(db.get('zones', []), r.zone_name)
+                        if r.rail_file:                    # DJ 11-27: rail robot -- patrol on the rail, no area
+                            z, on = None, []
                         area = [[float(x), float(y)] for x, y in z['points']] if z else None
                         with self.lock:
                             used = z.get('name').strip() if z else None
                             if area != r.area or used != (r.area_meta or {}).get('name'):
                                 self._event('area', f"{r.name}: " + (f"using '{used}' ({len(area)} points)" if z
+                                                                     else 'rail robot -- no area (floor = outside its doors)'
+                                                                     if r.rail_file
                                                                      else f"none ('{r.zone_name}…' with [사용] on)"))
                                 r.patrol_key = None
                             if len(on) > 1 and r.area_warn != len(on):
@@ -848,15 +1016,22 @@ class Coordinator:
                         # DJ: 문 구역 (구역) + 문앞 (스테이션)
                         dz, don, _ = pick_area(db.get('zones', []), r.door_name)
                         door = [[float(x), float(y)] for x, y in dz['points']] if dz else None
+                        doors = [[[float(x), float(y)] for x, y in z['points']] for z in don]
                         stop = pick_station(db.get('stations', []), r.stop_name)
                         with self.lock:
-                            if door != r.door or stop != r.door_stop:
-                                self._event('door', f"{r.name}: door " + (f"'{dz.get('name').strip()}' ({len(door)} points)" if dz
-                                                                           else f"none ('{r.door_name}')")
+                            if doors != r.doors or stop != r.door_stop:
+                                self._event('door', f"{r.name}: door " + (', '.join(f"'{z.get('name').strip()}'" for z in don)
+                                                                           if don else f"none ('{r.door_name}')")
                                             + ", stop " + (f"({stop[0]:.2f}, {stop[1]:.2f}, {math.degrees(stop[2]):.0f} deg)"
                                                            if stop else f"none ('{r.stop_name}')"))
-                            r.door, r.door_stop = door, stop
+                            r.door, r.doors, r.door_stop = door, doors, stop
+                            if r.rail is not None and json.dumps(doors) != r.rail.doors_key:
+                                r.rail.set_doors(doors, self.brain.p['rail_keep_m'])
+                                r.route = None
+                                self._event('rail', f'{r.name}: usable rail s = {r.rail.smin:.1f} .. {r.rail.smax:.1f} m '
+                                                    f'of {r.rail.L:.1f} m ({self.brain.p["rail_keep_m"]:.1f} m off the doors)')
                             r.door_meta = {'door': dz.get('name').strip() if dz else None, 'door_on': len(don),
+                                           'doors': [z.get('name').strip() for z in don],
                                            'stop': r.stop_name if stop else None}
                     except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
                         pass
@@ -927,7 +1102,9 @@ class Coordinator:
             return 'no report from base_scanner'
         if (r.report or {}).get('stopped'):
             return 'base_scanner stopped'
-        if r.area is None:
+        if r.rail_file and r.rail is None:
+            return r.rail_err or 'no rail'
+        if r.area is None and r.rail is None:
             return 'no area'
         if r.pose() is None:
             return 'no pose'
@@ -959,7 +1136,8 @@ class Coordinator:
             ok = not why
             locked = bool(fresh and not (r.report or {}).get('stopped') and (r.report or {}).get('locked'))
             v = {'available': ok, 'why': why, 'locked': locked, 'area': r.area, 'locked_map': None, 'seen_map': [],
-                 'pose': pose, 'door': r.door, 'door_stop': r.door_stop,
+                 'pose': pose, 'door': r.door, 'doors': r.doors, 'door_stop': r.door_stop,
+                 'rail': r.rail is not None,
                  # DJ: Nav2 reached the door station goal we sent
                  'arrived': bool(r.door_stop and r.nav_goal and tuple(r.nav_goal) == tuple(r.door_stop)
                                  and self._nav_state(r) == 'succeeded')}
@@ -1049,7 +1227,7 @@ class Coordinator:
         if ack == 'track':                    # base_scanner still driving -> do not start Nav2 yet
             r.nav_note = 'waiting for base_scanner to stop driving'
             return
-        if pose is None or r.area is None:
+        if pose is None or (r.area is None and r.rail is None):
             r.nav_note = 'no pose or no area'
             return
         st = r.state or {}
@@ -1057,7 +1235,10 @@ class Coordinator:
             r.nav_note = f"Nav2 not ready (stack={st.get('stack')}, ready={st.get('nav_ready')})"
             return
         if mode == 'patrol':
-            self._patrol(r, pose, now)
+            if r.rail is not None:
+                self._patrol_rail(r, pose, now)
+            else:
+                self._patrol(r, pose, now)
         elif mode == 'go_door':
             # DJ: 판교 acquire(사람 위치 1.5 m 앞) 대신 자기 층 문앞 스테이션으로 (위치·방향 그대로)
             ds = r.door_stop
@@ -1111,6 +1292,68 @@ class Coordinator:
             r.route_i = (r.route_i + r.route_dir * k) % n     # goal reached/failed: push the carrot on
             self._patrol_goal(r, now, 'patrol')
 
+    def _patrol_rail(self, r, pose, now):
+        """DJ 11-27 (3층 1116): back and forth on the recorded rail. Goal = rail point rail_carrot_m ahead of the
+        robot (r.route_i holds the goal's s); within rail_end_m of a usable end (rail_keep_m off the doors) it turns
+        back. Nav2 (RPP: straight + turn, no sideways, rotate in place above ~30 deg) does the driving."""
+        p, rail = self.brain.p, r.rail
+        s, _ = rail.project(pose[0], pose[1])
+        lo, hi, end = rail.smin, rail.smax, p['rail_end_m']
+        if r.route_i is None:                                  # join: inward at an end, else the way it faces
+            if s <= lo + end:
+                r.route_dir = 1
+            elif s >= hi - end:
+                r.route_dir = -1
+            else:
+                r.route_dir = 1 if abs(_wrap(rail.tangent(s, 1) - pose[2])) <= math.pi / 2 else -1
+            r.prog = (now, pose)
+            return self._rail_goal(r, s + r.route_dir * self._rail_carrot(r, s, r.route_dir), now, 'patrol: join the rail')
+        d = r.route_dir
+        if not self.nav_enabled:                               # rehearsal: walk the goal on by itself
+            if now - r.nav_goal_t >= 2.0:
+                nxt = r.route_i + d * 0.5
+                if (d > 0 and nxt > hi) or (d < 0 and nxt < lo):
+                    r.route_dir = d = -d
+                    nxt = r.route_i + d * 0.5
+                self._rail_goal(r, nxt, now, 'patrol')
+            return
+        moved = math.hypot(pose[0] - r.prog[1][0], pose[1] - r.prog[1][1]) if r.prog else 1e9
+        turned = abs(_wrap(pose[2] - r.prog[1][2])) if r.prog else 1e9
+        if r.prog is None or moved >= p['patrol_stall_m'] or turned >= 0.2:   # turning in place is progress too
+            r.prog = (now, pose)
+        at_end = (d > 0 and (s >= hi - end or r.route_i >= hi and not self._nav_busy(r) and now - r.nav_goal_t > 2.0)) \
+            or (d < 0 and (s <= lo + end or r.route_i <= lo and not self._nav_busy(r) and now - r.nav_goal_t > 2.0))
+        if at_end:
+            r.route_dir = -d
+            r.prog = (now, pose)
+            self._event('patrol', f'{r.name}: end of the rail (s={s:.1f} m) -- back the other way')
+            return self._rail_goal(r, s - d * self._rail_carrot(r, s, -d), now, 'patrol: turn back')
+        if now - r.prog[0] > p['patrol_stall_s']:              # blocked: skip ahead on the rail
+            r.prog = (now, pose)
+            self._event('patrol', f'{r.name}: no progress for {p["patrol_stall_s"]:.0f} s -- skip '
+                                  f'{p["patrol_skip_m"]:.1f} m ahead on the rail')
+            return self._rail_goal(r, r.route_i + d * p['patrol_skip_m'], now, 'patrol: skip ahead')
+        c = self._rail_carrot(r, s, d)
+        want = s + d * c
+        ahead = (min(hi, max(lo, want)) - r.route_i) * d
+        idle = not self._nav_busy(r) and now - r.nav_goal_t > 2.0
+        if ahead >= min(p['patrol_regoal_m'], c / 2) and now - r.nav_goal_t >= p['patrol_regoal_min_s']:
+            self._rail_goal(r, want, now, 'patrol')
+        elif idle or now - r.nav_goal_t > p['patrol_goal_timeout_s']:
+            self._rail_goal(r, max(want, r.route_i + d * c) if d > 0 else min(want, r.route_i + d * c), now, 'patrol')
+
+    def _rail_carrot(self, r, s, d):
+        p = self.brain.p
+        return r.rail.carrot(s, d, p['rail_carrot_m'], p['rail_chord_tol_m'])
+
+    def _rail_goal(self, r, s, now, why):
+        rail = r.rail
+        s = min(rail.smax, max(rail.smin, s))
+        r.route_i = s
+        x, y = rail.at(s)
+        yaw = rail.tangent(s, r.route_dir)
+        self._goal(r, x, y, yaw, f'{why} s={s:.1f}/{rail.smax:.1f} m', now)
+
     def _patrol_goal(self, r, now, why):
         x, y = r.route[r.route_i]
         yaw = route_tangent(r.route, r.route_i, r.route_dir)
@@ -1136,14 +1379,32 @@ class Coordinator:
             if (mode == 'track' and self.brain.est is not None and self.brain.est_frame == n
                     and pose is not None):
                 hint = [round(v, 3) for v in map_to_base(pose, *self.brain.est)]
-            # DJ: door limit -- the tracking robot follows only up to its door station
-            nf = bool(out == 'track' and door_no_forward(pose, r.door, r.door_stop, self.brain.p))
+            face = None
+            if r.rail is not None:
+                # DJ 11-27 (3층): on the rail only -- face the rail direction toward the person and drive along it,
+                # or (person beside / behind) turn in place to look at the person. Never off the rail.
+                why = ''
+                if out == 'track' and pose is not None:
+                    person = self.brain.est if self.brain.est_frame == n else None
+                    face, fwd, why = rail_track(r.rail, pose, person, self.brain.p)
+                    nf = not fwd
+                else:
+                    nf = out == 'track'
+                if why != r.rail_why:
+                    self._event('rail_track', f'{n}: ' + (why or 'forward along the rail allowed'))
+                    r.rail_why = why
+                r.rail_face = face
+            else:
+                # DJ: door limit -- the tracking robot follows only up to its door station
+                nf = bool(out == 'track' and door_no_forward(pose, r.door, r.door_stop, self.brain.p))
             if nf != r.no_forward:
-                self._event('door_limit', f"{n}: forward {'BLOCKED at the door' if nf else 'allowed again'}")
+                if r.rail is None:
+                    self._event('door_limit', f"{n}: forward {'BLOCKED at the door' if nf else 'allowed again'}")
                 r.no_forward = nf
             tags = self.brain.tags.get(n)
             return {'mode': out, 'coord_mode': mode, 'hint': hint, 'running': self.brain.running,
                     'owner': self.brain.owner, 'no_forward': nf, '_phrase': tags.pop(0) if tags else None,
+                    'rail_face': None if face is None else round(face, 4),
                     'steer_home': None if self.brain.running else r.steer_req}
 
     POSTURE_LIFT_MIN = -0.05          # 안전 하한: 이보다 더 내리지 않음 (11-08 -0.25 에서 손끝이 바닥에 눌림)
@@ -1324,11 +1585,16 @@ class Coordinator:
             items.append({'robot': n, 'name': '위치 일치도', 'level': 'warn',
                           'ok': loc is not None and loc >= self.brain.p['loc_min'],
                           'msg': f"{loc if loc is None else round(loc, 2)} (기준 {self.brain.p['loc_min']}) — 낮으면 WMC [초기위치]"})
-            items.append({'robot': n, 'name': '영역', 'level': 'warn', 'ok': bool(r.area),
-                          'msg': (r.area_meta or {}).get('name') or f"'{r.zone_name}' 구역 없음"})
+            if r.rail_file:                                   # DJ 11-27: 3층 = 기록한 순찰 선로
+                items.append({'robot': n, 'name': '순찰 선로', 'level': 'warn', 'ok': r.rail is not None,
+                              'msg': (f'{os.path.basename(r.rail_file)} {r.rail.L:.1f} m (쓰는 구간 {r.rail.smin:.1f}~'
+                                      f'{r.rail.smax:.1f} m)' if r.rail is not None else r.rail_err or '선로 없음')})
+            else:
+                items.append({'robot': n, 'name': '영역', 'level': 'warn', 'ok': bool(r.area),
+                              'msg': (r.area_meta or {}).get('name') or f"'{r.zone_name}' 구역 없음"})
             # DJ: 문 구역·문앞 스테이션 (없으면 그 층으로는 인계를 주지도 받지도 못함)
             items.append({'robot': n, 'name': '문 구역', 'level': 'warn', 'ok': bool(r.door),
-                          'msg': (r.door_meta or {}).get('door') or f"'{r.door_name}' 구역 없음 — 이 층에서 인계를 줄 수 없음"})
+                          'msg': ', '.join((r.door_meta or {}).get('doors') or []) or f"'{r.door_name}' 구역 없음 — 이 층에서 인계를 줄 수 없음"})
             items.append({'robot': n, 'name': '문앞 스테이션', 'level': 'warn', 'ok': bool(r.door_stop),
                           'msg': (f"{r.stop_name} ({r.door_stop[0]:.2f}, {r.door_stop[1]:.2f})" if r.door_stop
                                   else f"'{r.stop_name}' 스테이션 없음 — 이 층으로 인계를 받을 수 없음")})
@@ -1451,8 +1717,17 @@ class Coordinator:
                     'report_age_s': round(now - r.report_t, 1) if r.report_t else None,
                     'scanner': {k: rep.get(k) for k in ('state', 'mode_ack', 'locked', 'target_xy', 'persons',
                                                         'prox_hold', 'escape', 'dry_run', 'stopped', 'fps')},
-                    'patrol_points': r.route if r.route else (patrol_points(r.area, self.brain.p['patrol_shrink'])
-                                                              if r.area else None),
+                    'patrol_points': (None if r.rail is not None else
+                                      r.route if r.route else (patrol_points(r.area, self.brain.p['patrol_shrink'])
+                                                               if r.area else None)),
+                    'rail': r.rail.used() if r.rail is not None else None,          # DJ 11-27 (usable part)
+                    'rail_info': ({'file': r.rail_file, 'len_m': round(r.rail.L, 1), 'smin': round(r.rail.smin, 1),
+                                   'smax': round(r.rail.smax, 1), 'dir': r.route_dir,
+                                   'goal_s': round(r.route_i, 1) if isinstance(r.route_i, float) else None,
+                                   'face_deg': None if r.rail_face is None else round(math.degrees(r.rail_face)),
+                                   'why': r.rail_why}
+                                  if r.rail is not None else ({'error': r.rail_err} if r.rail_file else None)),
+                    'doors': r.doors,
                     'pose_settled': r.settled,
                     'seen_live': ([[round(a, 2), round(b, 2)] for a, b in r.live[1]] if now - r.live[0] <= 1.0 else []),
                     'pivot_quiet_s': rep.get('pivot_quiet_s'), 'wz': rep.get('wz'),
@@ -1562,6 +1837,7 @@ def main():
     ap.add_argument('--config', default='/coord/s3_coord.json')
     a = ap.parse_args()
     cfg = json.load(open(a.config, encoding='utf-8'))
+    cfg['_dir'] = os.path.dirname(os.path.abspath(a.config))     # DJ 11-27: rail files relative to the config
     coord = Coordinator(cfg, cfg.get('log_dir', '/coord/logs'))
     coord._event('start', f"robots {list(coord.robots)}; scenario STOPPED, Nav2 goals OFF until turned on")
     try:

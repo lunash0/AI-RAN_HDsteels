@@ -29,8 +29,8 @@
   .mapcard canvas { display:block; width:auto; height:auto; max-height:calc((100vh - 190px) / 2); max-width:calc(100vw - 860px); }
   #hoBar { margin:0 16px; padding:8px 12px; border-radius:8px; background:#2a2210; border:1px solid #6b5316; color:var(--warn); font-weight:600; }
   #hoBar:empty { display:none; }
-  .legend { position:absolute; left:16px; top:38px; padding:6px 10px; border-radius:6px; background:#0b0f14cc;
-            border:1px solid var(--line); font-size:12px; line-height:1.7; color:var(--ink); pointer-events:none; }
+  /* DJ 11-27: 범례를 지도 밖 한 줄로 (3층 지도가 가로로 길어 왼쪽 끝 문 A 를 가렸음) */
+  .legend { display:flex; flex-wrap:wrap; gap:4px 14px; padding:4px 2px; font-size:12px; line-height:1.5; color:var(--ink); }
   .legend div { display:flex; align-items:center; gap:6px; white-space:nowrap; }
   .legend svg { width:16px; height:12px; flex:none; }
   #cams { display:flex; flex-direction:column; gap:12px; height:calc(100vh - 90px); min-height:420px; }
@@ -222,14 +222,15 @@ function ensureLayout() {   // 로봇 목록이 바뀌면 카메라·지도 칸�
   document.getElementById('maps').innerHTML = ns.map(n => `
     <div class="card mapcard" data-robot="${n}">
       <div class="maphead"><b style="color:${COLORS[n]}">${esc(label(n))} 지도</b><span class="mu sm" data-k="mapnote"></span></div>
-      <canvas width="1000" height="600"></canvas>
       <div class="legend">
         <div>${swatch(COLORS[n], '<rect x="1" y="1" width="14" height="10" fill="@33" stroke="@" stroke-width="1.5"/>')}순찰 영역</div>
+        <div>${swatch(COLORS[n], '<path d="M1 9 L15 3" stroke="@" stroke-width="3"/>')}순찰 선로</div>
         <div>${swatch('#fb923c', '<rect x="1" y="1" width="14" height="10" fill="@44" stroke="@" stroke-width="1.5" stroke-dasharray="3 2"/>')}문 구역</div>
         <div>${swatch('#fb923c', '<path d="M8 1 L14 6 L8 11 L2 6 Z" fill="@"/>')}문앞</div>
         <div>${swatch(COLORS[n], '<path d="M14 6 L3 11 L3 1 Z" fill="@"/>')}로봇</div>
         <div>${swatch('#f87171', '<circle cx="8" cy="6" r="4.5" fill="@"/>')}사람</div>
       </div>
+      <canvas width="1000" height="600"></canvas>
     </div>`).join('');
   document.getElementById('cams').innerHTML = ns.map(n => `
     <div class="card cam open" data-robot="${n}">
@@ -377,7 +378,7 @@ function imgBounds(r, o) {
 // DJ: 영역·문을 그렸으면 그 둘레(+로봇·문앞)를 2.5 m 여유로 확대, 아직 없으면 지도 전체
 function bounds(n, r, o) {
   let xs = [], ys = [];
-  [r.area, r.door].forEach(pts => (pts || []).forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
+  [r.area, r.door, r.rail, ...(r.doors || [])].forEach(pts => (pts || []).forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
   if (xs.length) {
     [r.pose, r.door_stop].forEach(q => { if (q) { xs.push(q[0]); ys.push(q[1]); } });
     const M = 2.5;
@@ -412,11 +413,19 @@ function drawFloor(n, r, el) {
   }
   if (r.area) { path(r.area); g.fillStyle = c + '22'; g.fill(); g.strokeStyle = c; g.lineWidth = 2; g.stroke(); }
   const DC = '#fb923c';
-  if (r.door) {
-    path(r.door); g.fillStyle = DC + '44'; g.fill(); g.setLineDash([7, 4]); g.strokeStyle = DC; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
-    const cx = r.door.reduce((a, p) => a + p[0], 0) / r.door.length, cy = r.door.reduce((a, p) => a + p[1], 0) / r.door.length;
-    const [tx, ty] = P(cx, cy); g.fillStyle = DC; g.font = F(13, true); g.fillText('문', tx - 6 * k, ty + 5 * k);
+  // DJ 11-27: 3층 = 기록한 순찰 선로 (쓰는 구간만, 문에서 1 m 앞까지)
+  if (r.rail && r.rail.length > 1) {
+    g.beginPath(); r.rail.forEach((p, i) => { const [x, y] = P(p[0], p[1]); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    g.strokeStyle = c; g.lineWidth = 3 * k; g.globalAlpha = 0.85; g.stroke(); g.globalAlpha = 1.0;
   }
+  const doorList = (r.doors && r.doors.length) ? r.doors : (r.door ? [r.door] : []);
+  const doorNames = ((r.door_meta || {}).doors) || [];
+  doorList.forEach((d, i) => {
+    path(d); g.fillStyle = DC + '44'; g.fill(); g.setLineDash([7, 4]); g.strokeStyle = DC; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
+    const cx = d.reduce((a, p) => a + p[0], 0) / d.length, cy = d.reduce((a, p) => a + p[1], 0) / d.length;
+    const lab = doorList.length > 1 ? (String(doorNames[i] || '').replace(/^S3\s*\S+\s*/, '') || '문') : '문';
+    const [tx, ty] = P(cx, cy); g.fillStyle = DC; g.font = F(13, true); g.fillText(lab, tx - 6 * k, ty + 5 * k);
+  });
   if (r.door_stop) {
     const [x, y] = P(r.door_stop[0], r.door_stop[1]), a = -r.door_stop[2];
     g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = DC;
@@ -450,7 +459,7 @@ function drawFloor(n, r, el) {
     g.fillText(old ? `${age.toFixed(0)} s 전` : `${age.toFixed(1)} s`, x + 10 * k, y + 4 * k);
   }
   const note = el.querySelector('[data-k="mapnote"]');
-  if (note) note.textContent = [r.door ? '' : '문 구역 없음', r.door_stop ? '' : '문앞 스테이션 없음', r.map_meta ? '' : '지도 없음']
+  if (note) note.textContent = [r.door ? '' : '문 구역 없음', (r.rail_info && r.rail_info.error) ? '선로 파일 오류' : '', r.door_stop ? '' : '문앞 스테이션 없음', r.map_meta ? '' : '지도 없음']
     .filter(Boolean).join(' · ');
 }
 function draw() {
@@ -483,8 +492,14 @@ function robotPanel(n, r) {
   if (r.area && m.type === 'speed' && m.speed_percent !== 100) area += `<div class="warnc">속도 ${m.speed_percent}% — 100%로 바꾸세요</div>`;
   if (on.length > 1) area += `<div class="bad">[사용] 켜진 영역 ${on.length}개 — 첫 번째만 사용</div>`;
   if (saved.length > 1) area += `<div class="mu sm">저장됨: ${saved.map(esc).join(' · ')}</div>`;
+  const ri = r.rail_info;                // DJ 11-27: 3층 = 영역 대신 기록한 순찰 선로
+  if (ri) area = ri.error ? `<span class="bad">선로 파일 오류</span> <span class="mu sm">${esc(ri.error)}</span>`
+    : `<b>순찰 선로</b> ${ri.len_m} m <span class="mu sm">(쓰는 구간 ${ri.smin}~${ri.smax} m, 문 구역 밖 = 자기 층)</span>`
+      + (r.mode === 'patrol' && ri.goal_s != null ? `<div class="mu sm">순찰 ${ri.dir > 0 ? '→ 문 B 쪽' : '← 문 A 쪽'} · 목표 s=${ri.goal_s} m</div>` : '')
+      + (r.mode === 'track' && ri.face_deg != null ? `<div class="mu sm">선로 추적: ${ri.face_deg}° 회전${ri.why ? ' · ' + esc(ri.why) : ' · 전진 가능'}</div>` : '');
   // DJ: 문 구역·문앞 스테이션
-  const door = (r.door ? `${esc(r.door_zone)} <span class="mu sm">(${r.door.length}점)</span>`
+  const dn = ((r.door_meta || {}).doors) || [];
+  const door = (r.door ? (dn.length > 1 ? dn.map(esc).join(', ') : `${esc(r.door_zone)}`) + ` <span class="mu sm">(${dn.length || 1}개)</span>`
                        : `<span class="bad">없음</span> <span class="mu">'${esc(r.door_zone)}' 구역(감속 100%)</span>`) + '<br>' +
     (r.door_stop ? `${esc(r.door_station)} <span class="num mu sm">(${fmt(r.door_stop[0])}, ${fmt(r.door_stop[1])})</span>`
                  : `<span class="bad">없음</span> <span class="mu">'${esc(r.door_station)}' 스테이션</span>`) +
@@ -515,7 +530,7 @@ function robotPanel(n, r) {
     <div class="rb-h"><span class="rb-n">${esc(label(n))}</span>
       <span class="md md-${r.mode}">${MODE_KO[r.mode] || esc(r.mode)}</span></div>
     ${r.acquire ? `<div class="rb-acq">${acqKo(r.acquire)}</div>` : ''}
-    <div class="kv">${row('영역', area)}${row('문', door)}${row('위치', pose)}
+    <div class="kv">${row(ri ? '선로' : '영역', area)}${row('문', door)}${row('위치', pose)}
       ${row('자세', posture)}</div>
   </section>`;
 }

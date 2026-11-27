@@ -38,6 +38,7 @@ class S3Link:
         self.sent = 0
         self.failed = 0
         self.steer = None                      # {'id', 'status': running|ok|already|error ...}
+        self.seq = 0                           # DJ: number of coordinator replies (rail_face reference)
         threading.Thread(target=self._loop, name='s3-link', daemon=True).start()
 
     def command(self, now=None):
@@ -56,6 +57,16 @@ class S3Link:
         with self._lock:
             ok = self._ok_t is not None and now - self._ok_t <= self._timeout
             return bool(ok and self._cmd.get('no_forward'))
+
+    def rail_face(self, now=None):
+        """DJ 2026-11-27 (3층 1116): while tracking on the recorded rail the coordinator says which way to face
+        (rad, base_link, + = left) -> (face, seq) with seq = reply number (the robot corrects for its own turning
+        since that reply). None = no rail rule (follow the person as before) or a stale link."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            ok = self._ok_t is not None and now - self._ok_t <= self._timeout
+            f = self._cmd.get('rail_face') if ok else None
+            return None if f is None else (float(f), self.seq)
 
     def _maybe_steer(self, cmd):
         sid = cmd.get('steer_home')
@@ -97,6 +108,7 @@ class S3Link:
                 cmd = r.json()
                 with self._lock:
                     self._cmd, self._ok_t, self._err = cmd, time.monotonic(), ''
+                    self.seq += 1
                 self._maybe_steer(cmd)
                 self.sent += 1
                 if self._was_ok is not True:

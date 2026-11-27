@@ -1369,6 +1369,37 @@ class BaseScanner(Node):
         self._track_w = desired
         return desired, err
 
+    DJ_RAIL_KP = 1.0                 # angular.z per rad of face error
+    DJ_RAIL_DEADBAND = math.radians(3.0)
+    DJ_RAIL_FACE_DEG = 15.0          # forward only within this of the face direction
+
+    def _dj_rail_w(self):
+        """DJ 2026-11-27: (angular.z, aligned) to turn toward the coordinator's rail_face, or None (no rail rule).
+        rail_face comes with every reply (5 Hz); the robot's own turning since that reply is taken off
+        (odom heading, + = left, same as angular.z)."""
+        if self._s3 is None:
+            return None
+        rf = self._s3.rail_face()
+        if rf is None:
+            self._dj_rail_ref = None
+            return None
+        face, seq = rf
+        with self._lock:
+            acc = self._odom_accum if self._odom_seen else self._openloop_accum
+        ref = getattr(self, '_dj_rail_ref', None)
+        if ref is None or ref[0] != seq:
+            ref = self._dj_rail_ref = (seq, face, acc)
+        f = ref[1] - (acc - ref[2])
+        f = math.atan2(math.sin(f), math.cos(f))
+        desired = 0.0 if abs(f) < self.DJ_RAIL_DEADBAND else S.clamp_track_speed(self.DJ_RAIL_KP * f)
+        delta = desired - self._track_w                       # same slew limit as person tracking
+        if delta > S.TRACK_SLEW_PER_TICK:
+            desired = self._track_w + S.TRACK_SLEW_PER_TICK
+        elif delta < -S.TRACK_SLEW_PER_TICK:
+            desired = self._track_w - S.TRACK_SLEW_PER_TICK
+        self._track_w = desired
+        return desired, abs(f) <= math.radians(self.DJ_RAIL_FACE_DEG)
+
     def _resume(self, clear_for):
         # Re-zero here: scanning restarts around wherever losing the person
         # left us, not around the original heading.
@@ -1578,6 +1609,15 @@ class BaseScanner(Node):
 
             w, err = self._track_command()
             v, d = (self._follow_command(now) if self._follow else (0.0, None))
+            rw = self._dj_rail_w()
+            if rw is not None:
+                # DJ 2026-11-27 3층 1116: on the recorded rail only. The coordinator picks the direction to face
+                # (rail direction toward the person, or the person when beside / behind); forward only once facing
+                # it within RAIL_FACE_DEG (and when the coordinator allows it -> no_forward in _publish).
+                w, aligned = rw
+                if not aligned:
+                    v = 0.0
+                    self._follow_v = 0.0
             self._publish(w, tracking=True, err=err, linear=v, dist=d)
             return
 
@@ -1640,6 +1680,14 @@ class BaseScanner(Node):
         """Called every tick of PROX_HOLD. Starts an escape for non-person obstacles."""
         if self._prox_hold_since is None or now - self._prox_hold_since < S.ESCAPE_TRIGGER_SEC:
             return
+        if self._s3 is not None and self._s3.rail_face() is not None:
+            # DJ 2026-11-27 3층 1116 (rail): the escape backs up, turns and drives off at an angle -> it would leave
+            # the rail next to the plant equipment. On the rail the robot just stays stopped.
+            if not getattr(self, '_dj_esc_logged', False):
+                self.get_logger().warn('SCENARIO 3 (DJ): on the rail -- no escape manoeuvre, staying stopped')
+                self._dj_esc_logged = True
+            return
+        self._dj_esc_logged = False
         with self._lock:
             lock_id = self._lock_id
             bearing, dist = self._last_bearing, self._last_dist

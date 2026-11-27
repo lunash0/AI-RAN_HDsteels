@@ -21,6 +21,7 @@
       "zone": "S3 1116 영역",
       "door_zone": "S3 1116 문",
       "door_station": "S3 1116 문앞",
+      "rail": "rails/rail_1116_1127_1522.json",
       "domain": 32,
       "ssh_port": 22116,
       "ue_ip": "172.16.1.192",
