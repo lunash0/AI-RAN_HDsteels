@@ -1,0 +1,22 @@
+# ByteTrack tuned for this task.
+#
+# Two departures from the ultralytics default, both about keeping ONE person's
+# id stable while the robot turns:
+#   track_buffer 30 -> 120   a lost track survives ~4 s at 30 FPS instead of
+#                            ~1 s, so a person who is briefly occluded or
+#                            clipped by the frame edge keeps the same id
+#   new_track_thresh 0.25 -> 0.45
+#                            harder to spawn a brand-new id, which is what was
+#                            happening every time the box wobbled at the edge
+#
+# The detector is now called with a LOW conf so ByteTrack can use weak boxes
+# for association (that is the whole point of ByteTrack). The GOAL.md rule
+# "person, conf >= 0.5" is still enforced -- base_scanner applies it to the
+# tracker's output, not to the tracker's input.
+tracker_type: bytetrack
+track_high_thresh: 0.25
+track_low_thresh: 0.1
+new_track_thresh: 0.45
+track_buffer: 120
+match_thresh: 0.8
+fuse_score: True

@@ -1,0 +1,27 @@
+{
+  "port": 8190,
+  "log_dir": "/coord/logs",
+  "robots": {
+    "1091": {
+      "wmc": "http://127.0.0.1:8080",
+      "zone": "S3 1091 영역",
+      "domain": 31,
+      "ssh_port": 22091,
+      "ue_ip": "172.16.1.193",
+      "posture": {
+        "head_joint1": 0.379
+      }
+    },
+    "1116": {
+      "wmc": "http://127.0.0.1:8081",
+      "zone": "S3 1116 영역",
+      "domain": 32,
+      "ssh_port": 22116,
+      "ue_ip": "172.16.1.192",
+      "posture": {
+        "head_joint1": 0.199
+      }
+    }
+  },
+  "params": {}
+}

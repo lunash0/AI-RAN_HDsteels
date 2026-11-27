@@ -1,0 +1,42 @@
+# 수집 임시 폴더
+.pull_tmp/
+# 모델·데이터·로그·영상·백업 (현장에만 둔다)
+*.pt
+*.pth
+*.onnx
+*.engine
+*.safetensors
+*.whl
+*.so
+*.tgz
+*.tar
+*.tar.gz
+*.zip
+*.mp4
+*.mjpeg
+*.avi
+*.bag
+*.db3
+*.mcap
+*.log
+*.jsonl
+*.bak*
+__pycache__/
+*.pyc
+.ultralytics/
+# 비밀값
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+.env
+# 녹화 데이터
+upstream/robot_groot/*/fullrec/20*/
+.pytest_cache/
+
+# 11-08 run_scan.sh --s3 supervisor runtime files
+.s3_stop
+.s3_supervisor.pid
+
+# 11-09 s3_coord 가 로봇 ssh 접속 때 만드는 호스트 키 목록 (코드 아님)
+ssh_known_hosts

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- smc3 전용 Fast DDS 프로파일 (run_wmc_smc3.sh / run_tf_relay.sh unpack).
+     - 루프백(127.0.0.1)에서만 통신한다: smc3 의 172.16 망은 기지국(gNB) 망이라 DDS 를 내보내지 않는다.
+     - smc3 의 lo 에는 MULTICAST 가 없어 탐색이 유니캐스트다. Fast DDS 기본값은 참여자 ID 0~3 만
+       찾아보므로(maxInitialPeersRange=4) Nav2(~20 프로세스)+WMC+브리지+중계를 못 찾는다 → 64 로.
+     - 큰 메시지 대비 소켓 버퍼 8 MB (fastdds_udp.xml 과 같음). -->
+<dds xmlns="http://www.eprosima.com">
+  <profiles>
+    <transport_descriptors>
+      <transport_descriptor>
+        <transport_id>udp_lo</transport_id>
+        <type>UDPv4</type>
+        <sendBufferSize>8388608</sendBufferSize>
+        <receiveBufferSize>8388608</receiveBufferSize>
+        <maxInitialPeersRange>64</maxInitialPeersRange>
+        <interfaceWhiteList>
+          <address>127.0.0.1</address>
+        </interfaceWhiteList>
+      </transport_descriptor>
+    </transport_descriptors>
+    <participant profile_name="smc3_loopback" is_default_profile="true">
+      <rtps>
+        <builtin>
+          <initialPeersList>
+            <locator><udpv4><address>127.0.0.1</address></udpv4></locator>
+          </initialPeersList>
+        </builtin>
+        <userTransports>
+          <transport_id>udp_lo</transport_id>
+        </userTransports>
+        <useBuiltinTransports>false</useBuiltinTransports>
+      </rtps>
+    </participant>
+  </profiles>
+</dds>

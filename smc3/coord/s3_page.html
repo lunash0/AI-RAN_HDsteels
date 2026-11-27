@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시나리오 3 인계</title>
+<style>
+  /* 2026-10-16: 다크 모드 */
+  :root { --bg:#0b0f14; --card:#111720; --card2:#18202b; --ink:#e6edf3; --mute:#9fb0c3; --line:#243040; --line2:#2f3d50;
+          --r1091:#60a5fa; --r1116:#fbbf24; --person:#f87171; --ok:#34d399; --warn:#fbbf24; --err:#f87171; --accent:#38bdf8; }
+  * { box-sizing:border-box; }
+  html { color-scheme: dark; }
+  body { margin:0; font:14px/1.45 system-ui, "Malgun Gothic", sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; background:var(--card); border-bottom:1px solid var(--line); }
+  h1 { font-size:16px; margin:0 12px 0 0; }
+  .chip { padding:3px 10px; border-radius:999px; background:var(--card2); border:1px solid var(--line); color:var(--mute); font-weight:600; }
+  .on { color:var(--ok); border-color:#1f5a46; } .off { color:var(--err); border-color:#6e2b2b; }
+  button { font:inherit; padding:6px 12px; border:1px solid var(--line2); border-radius:6px; background:var(--card2); color:var(--ink); cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:#0e3a52; color:#e0f2fe; border-color:#1e5674; }
+  /* 2026-11-09: 좌 = 카메라 2개(접기/펴기) | 가운데 = 지도(공백 없이 오른쪽에 붙임) | 우 = 상태표·이벤트 */
+  main { display:grid; grid-template-columns: minmax(400px,1fr) auto 380px; gap:12px; padding:12px 16px; align-items:start; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  canvas { display:block; background:#070a0e; border-radius:6px; }
+  #mapcard { width:min-content; justify-self:end; position:relative; }
+  #legend { position:absolute; left:22px; top:20px; padding:6px 10px; border-radius:6px; background:#0b0f14cc;
+            border:1px solid var(--line); font-size:12px; line-height:1.7; color:var(--ink); pointer-events:none; }
+  #legend div { display:flex; align-items:center; gap:6px; white-space:nowrap; }
+  #legend svg { width:16px; height:12px; flex:none; }
+  #cv { width:auto; height:auto; max-height:calc(100vh - 150px); max-width:calc(100vw - 860px); }
+  #cams { display:flex; flex-direction:column; gap:12px; height:calc(100vh - 90px); min-height:420px; }
+  .cam { display:flex; flex-direction:column; padding:0; overflow:hidden; }
+  .cam.open { flex:1 1 0; min-height:0; }
+  /* 11-09: 숫자 자릿수가 바뀌어도 제목 줄바꿈·칸 크기 변화 없게 (제목 nowrap, 숫자 고정폭) */
+  .camhead { display:flex; gap:8px; align-items:center; padding:8px 12px; cursor:pointer; user-select:none;
+             white-space:nowrap; overflow:hidden; min-width:0; }
+  .camhead:hover { background:var(--card2); }
+  .camhead .tog { width:14px; flex:none; color:var(--mute); }
+  .camhead b { flex:none; font-size:13px; }
+  .camhead .stat { margin-left:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--mute);
+                   font:12px ui-monospace, Consolas, monospace; font-variant-numeric:tabular-nums; text-align:right; }
+  .cambody { flex:1 1 0; min-height:0; position:relative; padding:0 8px 8px; }
+  .cam:not(.open) .cambody { display:none; }
+  .cambody canvas { width:100%; height:100%; object-fit:contain; }
+  .camnote { position:absolute; left:16px; right:16px; top:10px; padding:6px 8px; border-radius:6px; background:#000a;
+             color:var(--warn); font-size:12px; }
+  .camnote:empty { display:none; }
+  @media (max-width: 1200px) {
+    main { grid-template-columns: 1fr; }
+    #mapcard { width:auto; justify-self:stretch; } #cv { width:100%; max-width:none; max-height:none; }
+    #cams { height:auto; } .cam.open { flex:none; } .cambody canvas { height:auto; }
+  }
+  table { width:100%; border-collapse:collapse; } td { padding:3px 4px; border-top:1px solid var(--line); vertical-align:top; }
+  td:first-child { color:var(--mute); white-space:nowrap; width:96px; }
+  .mode { font-weight:700; } .track { color:var(--person); } .acquire { color:var(--warn); } .patrol { color:var(--ok); } .hold { color:var(--warn); }
+  /* 11-10: 아래 실시간 칸 (숫자 고정폭·칸 고정 너비 -> 값이 바뀌어도 크기 그대로) */
+  #live { padding:0 16px 16px; display:flex; flex-direction:column; gap:12px; transition:opacity .2s; }
+  #live.stale { opacity:.45; }
+  .lv-grid { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:12px; align-items:start; }
+  @media (max-width: 1200px) { .lv-grid { grid-template-columns:1fr; } }
+  .lv-h { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:8px; }
+  .lv-h b { font-size:14px; flex:none; }
+  .lv-h span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* 회차 로그: judge_events 줄 그대로, 아래로 쌓임. 인계(handoff) 줄만 빨간색 */
+  #lvLogBox { height:300px; overflow:auto; background:#070a0e; border-radius:6px; padding:6px 8px;
+              font:12px/1.5 ui-monospace, Consolas, monospace; color:var(--ink); white-space:pre; }
+  #lvLogBox .ho { color:var(--err); }
+  #lvLogBox .empty { color:var(--mute); white-space:normal; }
+  table.lv-t { table-layout:fixed; font-size:12.5px; font-variant-numeric:tabular-nums; }
+  table.lv-t th { text-align:left; font-weight:600; font-size:11.5px; color:var(--mute); padding:4px 6px;
+                  border-bottom:1px solid var(--line2); position:sticky; top:0; background:var(--card); }
+  table.lv-t td { padding:5px 6px; border-top:1px solid var(--line); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+                  vertical-align:middle; width:auto; color:var(--ink); }
+  table.lv-t td.n { font-family:ui-monospace, Consolas, monospace; font-size:12px; }
+  table.lv-t td.k { color:var(--mute); font-size:11.5px; }
+  table.lv-t tr.empty td { color:var(--mute); text-align:center; padding:14px 6px; }
+  .lv-rb th:not(:first-child), .lv-rb td:not(:first-child) { text-align:right; }
+  .muted { color:var(--mute); font-size:12px; }
+  .bad { color:var(--err); } .warnc { color:var(--warn); }
+  /* 11-09 준비 단계 */
+  button:disabled { opacity:0.45; cursor:not-allowed; } button:disabled:hover { border-color:var(--line2); }
+  button.done { border-color:#1f5a46; color:var(--ok); }
+  button.sm { padding:2px 8px; font-size:12px; }
+  #hand { border:2px solid #ffffff; color:#ffffff; font-weight:700; }   /* 11-15: 인계 횟수 칩을 다른 칩·버튼과 구분 */
+  button.ho { padding:1px 6px; font-size:11px; line-height:1.15; white-space:normal; text-align:center; }   /* 11-15: 두 줄로 좁게 (④ 시작이 다음 줄로 밀리지 않게) */
+  .okc { color:var(--ok); }
+  /* 11-09: 로봇 상태 패널 */
+  #robots { padding:0; overflow:hidden; }
+  .rb { padding:10px 14px 12px; border-left:3px solid var(--rc); }
+  .rb + .rb { border-top:1px solid var(--line); }
+  .rb-h { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .rb-n { font-weight:700; font-size:14px; color:var(--rc); font-variant-numeric:tabular-nums; }
+  .md { margin-left:auto; font-size:11.5px; font-weight:600; padding:2px 9px; border-radius:4px; border:1px solid var(--line2);
+        color:var(--mute); background:var(--card2); }
+  .md-patrol { color:var(--ok); border-color:#1f5a46; background:#0f2a22; }
+  .md-track { color:var(--err); border-color:#6e2b2b; background:#2a1414; }
+  .md-acquire, .md-hold { color:var(--warn); border-color:#6b5316; background:#2a2210; }
+  .rb-acq { font-size:12px; color:var(--warn); margin:-2px 0 8px; }
+  .kv { display:grid; grid-template-columns:52px minmax(0,1fr); column-gap:10px; row-gap:6px; font-size:12.5px; }
+  .kv .k { color:var(--mute); font-size:11.5px; padding-top:1px; white-space:nowrap; }
+  .kv .v { min-width:0; overflow-wrap:anywhere; }
+  .mu { color:var(--mute); } .sm { font-size:11px; }
+  .num { font-family:ui-monospace, Consolas, monospace; font-size:12px; font-variant-numeric:tabular-nums; }
+  .meter { display:inline-block; position:relative; width:84px; height:6px; border-radius:3px; background:var(--line);
+           vertical-align:middle; margin-right:8px; }
+  .meter i { position:absolute; left:0; top:0; bottom:0; border-radius:3px; }
+  .meter b { position:absolute; top:-3px; bottom:-3px; width:1px; background:var(--ink); opacity:.6; }
+  .meter + .num { margin-right:6px; }
+  .tags { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
+  .tg { font-size:11px; padding:0 6px; line-height:18px; border-radius:3px; border:1px solid var(--line2); color:var(--mute); white-space:nowrap; }
+  .tg.ok { color:var(--ok); border-color:#1f5a46; } .tg.warn { color:var(--warn); border-color:#6b5316; }
+  .tg.err { color:var(--err); border-color:#6e2b2b; } .tg.run { color:var(--accent); border-color:#1e5674; }
+  /* 11-09: 준비 단계 = 세로 스테퍼 */
+  #prep { padding:12px 14px 6px; }
+  #prep .phead { display:flex; align-items:baseline; justify-content:space-between; margin-bottom:10px; }
+  #prep .phead b { font-size:14px; letter-spacing:.2px; }
+  #prep .phead span { font-size:12px; color:var(--mute); font-variant-numeric:tabular-nums; }
+  #prep .step { display:grid; grid-template-columns:26px minmax(0,1fr); column-gap:10px; position:relative; padding-bottom:12px; }
+  #prep .step:not(:last-child)::before { content:''; position:absolute; left:12px; top:26px; bottom:2px; width:2px; background:var(--line); }
+  #prep .step.done:not(:last-child)::before { background:#1f5a46; }
+  #prep .dot { width:26px; height:26px; border-radius:50%; display:grid; place-items:center; font:700 12px system-ui;
+               border:2px solid var(--line2); color:var(--mute); background:var(--card); }
+  #prep .done .dot { background:#123b2f; border-color:var(--ok); color:var(--ok); }
+  #prep .active .dot { border-color:var(--accent); color:var(--accent); box-shadow:0 0 0 3px #38bdf822; }
+  #prep .fail .dot { border-color:var(--err); color:var(--err); background:#3a1717; }
+  #prep .locked { opacity:.55; }
+  #prep .shead { display:flex; align-items:center; gap:8px; min-height:26px; }
+  #prep .ttl { font-weight:600; font-size:13px; }
+  #prep .sub { font-size:11.5px; color:var(--mute); margin-top:1px; }
+  #prep .pill { margin-left:auto; padding:1px 8px; border-radius:999px; font-size:11px; font-weight:600; white-space:nowrap;
+                border:1px solid var(--line2); color:var(--mute); background:var(--card2); font-variant-numeric:tabular-nums; }
+  #prep .pill.ok { color:var(--ok); border-color:#1f5a46; background:#0f2a22; }
+  #prep .pill.warn { color:var(--warn); border-color:#6b5316; background:#2a2210; }
+  #prep .pill.err { color:var(--err); border-color:#6e2b2b; background:#2a1414; }
+  #prep .pill.run { color:var(--accent); border-color:#1e5674; background:#0c2433; }
+  #prep .issues { margin-top:6px; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  #prep .issue { display:grid; grid-template-columns:14px auto minmax(0,1fr); gap:6px; align-items:baseline; padding:4px 8px;
+                 font-size:11.5px; border-top:1px solid var(--line); }
+  #prep .issue:first-child { border-top:0; }
+  #prep .issue .k { font-weight:600; white-space:nowrap; } #prep .issue .v { color:var(--mute); overflow-wrap:anywhere; }
+  #prep .robots { margin-top:6px; border:1px solid var(--line); border-radius:6px; }
+  #prep .rrow { padding:6px 8px; border-top:1px solid var(--line); } #prep .rrow:first-child { border-top:0; }
+  #prep .rtop { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+  #prep .rname { display:flex; align-items:center; gap:6px; font-weight:700; font-size:12.5px; min-width:44px; }
+  #prep .rname i { width:8px; height:8px; border-radius:2px; display:inline-block; }
+  #prep .rbtn { margin-left:auto; display:flex; gap:4px; flex:none; }
+  #prep .rmsg { font-size:11px; line-height:1.3; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #prep .chips { display:flex; gap:6px; margin-top:4px; }
+  #prep .chip2 { font-size:11px; padding:1px 7px; border-radius:4px; border:1px solid var(--line2); color:var(--mute); }
+  #prep .chip2.ok { color:var(--ok); border-color:#1f5a46; }
+  #prep pre { margin:4px 0 0; max-height:110px; overflow:auto; font:11px/1.35 ui-monospace, Consolas, monospace;
+              color:var(--mute); background:#070a0e; padding:4px 6px; border-radius:4px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>시나리오3(담당 영역 인계)</h1>
+  <span id="run" class="chip">…</span>
+  <span id="nav" class="chip">…</span>
+  <span id="owner" class="chip">담당: –</span>
+  <span id="hand" class="chip">인계 시도 0회 · 성공 0회</span>
+  <button id="btnHoReset" class="ho" title="인계 시도·성공 누적 수를 0 으로 (정지 중에만)">인계 횟수<br>초기화</button>
+  <button id="btnCheck">⓪ 점검</button>
+  <button id="btnScan">① 추적 켜기</button>
+  <button id="btnNav">② Nav2 이동 켜기</button>
+  <button id="btnPose">③ 자세준비</button>
+  <button id="btnRun" class="primary">④ 시작</button>
+  <span id="poseMsg" class="muted"></span>
+</header>
+<main>
+  <div id="cams">
+    <div class="card cam open" data-robot="1091">
+      <div class="camhead"><span class="tog">▾</span><b style="color:var(--r1091)">1091 카메라</b><span class="stat">–</span></div>
+      <div class="cambody"><canvas width="672" height="376"></canvas><div class="camnote"></div></div>
+    </div>
+    <div class="card cam open" data-robot="1116">
+      <div class="camhead"><span class="tog">▾</span><b style="color:var(--r1116)">1116 카메라</b><span class="stat">–</span></div>
+      <div class="cambody"><canvas width="672" height="376"></canvas><div class="camnote"></div></div>
+    </div>
+  </div>
+  <div class="card" id="mapcard">
+    <canvas id="cv" width="1000" height="1000"></canvas>
+    <!-- 11-09: 설명 문단 대신 지도 좌측 상단 범례 -->
+    <div id="legend">
+      <div><svg viewBox="0 0 16 12"><rect x="1" y="1" width="14" height="10" fill="#60a5fa33" stroke="#60a5fa" stroke-width="1.5"/></svg>1091 영역</div>
+      <div><svg viewBox="0 0 16 12"><rect x="1" y="1" width="14" height="10" fill="#fbbf2433" stroke="#fbbf24" stroke-width="1.5"/></svg>1116 영역</div>
+      <div><svg viewBox="0 0 16 12"><path d="M14 6 L3 11 L3 1 Z" fill="#60a5fa"/></svg>1091 로봇</div>
+      <div><svg viewBox="0 0 16 12"><path d="M14 6 L3 11 L3 1 Z" fill="#fbbf24"/></svg>1116 로봇</div>
+      <div><svg viewBox="0 0 16 12"><circle cx="8" cy="6" r="4.5" fill="#f87171"/></svg>사람</div>
+    </div>
+  </div>
+  <div>
+    <div class="card" id="prep" style="margin-bottom:12px"></div>
+    <div class="card" id="robots"></div>
+  </div>
+</main>
+<!-- 11-10: 시험 중 실시간 (회차 로그 · 로봇 실시간). 이벤트 칸은 없앰 -->
+<section id="live">
+  <div class="lv-grid">
+    <div class="card" id="lvLog"><div class="lv-h"><b>회차 로그</b><span class="mu sm" id="lvLogSub"></span></div>
+      <div id="lvLogBox"></div></div>
+    <div class="card" id="lvRb"><div class="lv-h"><b>로봇 실시간</b><span class="mu sm" id="lvRbSub"></span></div>
+      <table class="lv-t lv-rb"><colgroup><col style="width:84px"><col><col></colgroup><tbody id="lvRbBody"></tbody></table></div>
+  </div>
+</section>
+<script>
+const COLORS = { '1091': '#60a5fa', '1116': '#fbbf24' };
+const MODE_KO = { idle: '대기', patrol: '순찰', acquire: '찾아가는 중', track: '추적', hold: '정지(확인 필요)' };
+let S = null, img = null, imgOk = false;
+img = new Image(); img.onload = () => imgOk = true; img.src = '/s3/map.png?' + Date.now();
+
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json();
+}
+document.getElementById('btnHoReset').onclick = async () => {   // 11-15: 누적 인계 수를 0 으로 (회차 기록은 그대로)
+  if (S && S.running) return;
+  if (!confirm('인계 시도·성공 횟수를 0회로 초기화할까요?\n(회차 기록 폴더의 결과는 그대로 남습니다)')) return;
+  const r = await post('/s3/handoffs/reset', {});
+  if (!r.ok) alert(r.error || '초기화 실패');
+  tick();
+};
+document.getElementById('btnRun').onclick = () => post('/s3/control', { running: !(S && S.running) }).then(tick);
+document.getElementById('btnPose').onclick = async () => {
+  const m = document.getElementById('poseMsg');
+  if (S && S.running) { m.textContent = '실행 중에는 자세를 바꾸지 않습니다. 먼저 정지하세요'; return; }
+  m.textContent = '자세 맞추는 중…';
+  try {
+    const r = await post('/s3/posture', {});
+    m.textContent = r.ok ? '자세 명령 보냄 — 두 로봇 ✔ 표시가 뜨면 시작' : '실패: ' + (r.error || JSON.stringify(r.robots));
+  } catch (e) { m.textContent = '실패: ' + e; }
+  tick();
+};
+function poseCell(r) {
+  const b = r.body || {};
+  if (b.lift_joint == null) return '<span class="bad">관절 상태 없음</span>';
+  const st = r.steer || '–';
+  const stKo = st === 'ok' ? '정렬 완료' : st === 'already' ? '이미 정렬됨' : st === 'running' ? '정렬 중…' :
+    st === 'not requested' ? '자세준비 필요' : st === 'waiting for the robot' ? '로봇 응답 대기' : st;
+  return `리프트 ${(b.lift_joint * 100).toFixed(1)} cm · 고개 ${fmt(b.head_joint1)} / ${fmt(b.head_joint2)} rad · 바퀴 ${esc(stKo)} ` +
+    (r.posture_ok ? '<b style="color:#22c55e">✔ 자세준비 완료</b>' : '<span class="warnc">자세준비 필요</span>');
+}
+document.getElementById('btnNav').onclick = () => {
+  const on = !(S && S.nav);
+  if (on && !confirm('Nav2 이동을 켜면 순찰·찾아가기에서 로봇이 실제로 움직입니다. E-STOP 을 잡고 있나요?')) return;
+  post('/s3/control', { nav: on }).then(tick);
+};
+// 11-09: ⓪ 점검 / ① 추적 프로그램 (로봇 run_scan.sh --s3 --execute) -- smc3 가 역터널 ssh 로 실행
+document.getElementById('btnCheck').onclick = () => post('/s3/precheck', {}).then(tick);
+function scanner(action, robot) {
+  if (action === 'start' && !confirm((robot ? robot + ' 로봇' : '두 로봇') +
+      '에서 추적 프로그램(EXECUTE)을 켭니다.\n④ 시작 전에는 보고만 하고 바퀴를 쓰지 않습니다. 진행할까요?')) return;
+  const b = { action }; if (robot) b.robot = robot;
+  post('/s3/scanner', b).then(r => {
+    if (!r.ok) document.getElementById('poseMsg').textContent = '실패: ' + (r.error || '');
+    tick();
+  });
+}
+document.getElementById('btnScan').onclick = () => scanner(S && stepState().s1 ? 'stop' : 'start');
+function stepState() {
+  const rs = Object.values(S.robots);
+  const s0 = !!(S.precheck && S.precheck.ok);
+  const s1 = rs.every(r => r.scanner_on);
+  const s2 = !!S.nav;
+  const s3 = rs.every(r => r.posture_ok);
+  const busy = rs.some(r => r.remote && r.remote.busy);
+  return { s0, s1, s2, s3, busy };
+}
+const OK = '<span class="okc">✔</span>', NO = '<span class="bad">✖</span>', WN = '<span class="warnc">⚠</span>';
+const RSTAT = { idle: '–', running: '진행 중…', ok: '완료', fail: '실패' };
+// 11-09: 세로 스테퍼. 단계 상태 = done(완료) | active(지금 할 단계) | locked(앞 단계 먼저) | fail(문제)
+const CHECK_SVG = '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 6.5 L5 9.2 L10 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function pill(text, kind) { return `<span class="pill ${kind || ''}">${esc(text)}</span>`; }
+function step(i, st, title, pillHtml, sub, extra) {
+  return `<div class="step ${st}"><div class="dot">${st === 'done' ? CHECK_SVG : st === 'fail' ? '!' : i}</div>` +
+    `<div><div class="shead"><span class="ttl">${title}</span>${pillHtml}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra || ''}</div></div>`;
+}
+function renderPrep() {
+  const s = stepState(), pc = S.precheck, robots = Object.entries(S.robots);
+  const done = [s.s0, s.s1, s.s2, s.s3, !!S.running];
+  const unlocked = [true, s.s0, s.s0 && s.s1, s.s0 && s.s1 && s.s2, s.s0 && s.s1 && s.s2 && s.s3];
+  const firstTodo = done.findIndex(d => !d);
+  const stOf = (k, fail) => done[k] ? 'done' : fail ? 'fail' : !unlocked[k] ? 'locked' : k === firstTodo ? 'active' : '';
+  let h = `<div class="phead"><b>준비 단계</b><span>${done.filter(Boolean).length} / 5 완료</span></div>`;
+
+  // ⓪ 점검
+  let p0, sub0 = '', ex0 = '';
+  const bad = pc ? pc.items.filter(i => !i.ok) : [];
+  const hardFail = pc && !pc.ok;
+  if (S.precheck_busy) p0 = pill('점검 중', 'run');
+  else if (!pc) { p0 = pill('미실행'); sub0 = '상단 ⓪ 점검을 누르세요'; }
+  else {
+    p0 = hardFail ? pill('확인 필요', 'err') : bad.length ? pill(`경고 ${bad.length}`, 'warn') : pill(`정상 ${pc.items.length}`, 'ok');
+    sub0 = `${pc.age_s < 60 ? '방금' : Math.round(pc.age_s / 60) + '분 전'} 실행 · ${pc.items.length - bad.length}/${pc.items.length} 정상`;
+    if (bad.length) ex0 = '<div class="issues">' + bad.map(i =>
+      `<div class="issue"><span>${i.level === 'fail' ? NO : WN}</span><span class="k">${esc(i.robot)} · ${esc(i.name)}</span><span class="v">${esc(i.msg)}</span></div>`).join('') + '</div>';
+  }
+  h += step(0, stOf(0, hardFail), '점검', p0, sub0, ex0);
+
+  // ① 추적 프로그램
+  const nOn = robots.filter(([, r]) => r.scanner_on).length;
+  const anyFail = robots.some(([, r]) => (r.remote || {}).status === 'fail' && !r.scanner_on);
+  let ex1 = '<div class="robots">';
+  for (const [n, r] of robots) {
+    const rm = r.remote || {}, on = r.scanner_on, conn = r.report_age_s != null && r.report_age_s <= 2;
+    const badge = rm.busy ? pill(rm.op === 'stop' ? '끄는 중' : rm.op === 'start' ? '켜는 중' : '확인 중', 'run') :
+      on ? pill('켜짐', 'ok') : conn ? pill('DRY-RUN', 'warn') : rm.status === 'fail' ? pill('실패', 'err') : pill('꺼짐');
+    ex1 += `<div class="rrow"><div class="rtop"><span class="rname"><i style="background:${COLORS[n]}"></i>${n}</span>` +
+      badge.replace('class="pill', 'style="margin-left:0" class="pill') +
+      `<span class="rbtn"><button class="sm" data-act="start" data-robot="${n}" ${rm.busy || !s.s0 ? 'disabled' : ''}>켜기</button>` +
+      `<button class="sm" data-act="stop" data-robot="${n}" ${rm.busy || S.running ? 'disabled' : ''}>끄기</button></span></div>`;
+    if (conn && !on) ex1 += `<div class="rmsg warnc">DRY-RUN 으로 켜져 있어 바퀴를 못 씀 — 끄고 다시 켜기</div>`;
+    else if (rm.op && rm.op !== 'check' || rm.status === 'fail')
+      ex1 += `<div class="rmsg ${rm.status === 'fail' ? 'bad' : 'muted'}">${esc(rm.op === 'start' ? '켜기' : rm.op === 'stop' ? '끄기' : '점검')} ${RSTAT[rm.status] || ''}${rm.msg ? ' — ' + esc(rm.msg) : ''}</div>`;
+    if (rm.log_tail && (rm.busy || rm.status === 'fail')) ex1 += `<pre>${esc(rm.log_tail)}</pre>`;
+    ex1 += '</div>';
+  }
+  ex1 += '</div>';
+  h += step(1, stOf(1, anyFail), '추적 프로그램', pill(`${nOn} / ${robots.length} 켜짐`, nOn === robots.length ? 'ok' : anyFail ? 'err' : ''),
+    '두 로봇 run_scan.sh --s3 (시작 전에는 바퀴 안 씀)', ex1);
+
+  // ② Nav2
+  h += step(2, stOf(2), 'Nav2 이동', S.nav ? pill('ON', 'ok') : pill('OFF'), '순찰·찾아가기에서 로봇이 실제로 이동');
+
+  // ③ 자세준비
+  const chips = '<div class="chips">' + robots.map(([n, r]) =>
+    `<span class="chip2 ${r.posture_ok ? 'ok' : ''}">${n} ${r.posture_ok ? '완료' : '대기'}</span>`).join('') + '</div>';
+  const nPose = robots.filter(([, r]) => r.posture_ok).length;
+  h += step(3, stOf(3), '자세준비', pill(`${nPose} / ${robots.length}`, nPose === robots.length ? 'ok' : ''), '리프트 −5 cm · 고개 · 팔 차렷 · 바퀴 정렬', chips);
+
+  // ④ 시작
+  h += step(4, stOf(4), '시작', S.running ? pill('실행 중', 'run') : pill('대기'), S.running ? '정지는 상단 ④ 정지' : '');
+  const el = document.getElementById('prep');
+  if (el._h === h) return;            // 바뀐 게 없으면 다시 그리지 않음 (누르는 중인 버튼이 사라지지 않게)
+  el._h = h; el.innerHTML = h;
+  el.querySelectorAll('button[data-act]').forEach(b => b.onclick = () => scanner(b.dataset.act, b.dataset.robot));
+}
+function setBtn(id, text, enabled, done, title) {
+  const b = document.getElementById(id);
+  b.textContent = text; b.disabled = !enabled; b.classList.toggle('done', !!done); b.title = title || '';
+}
+
+function bounds() {
+  const m = S.map_meta;
+  if (imgOk && m && m.res) return { x0: m.ox, y0: m.oy, x1: m.ox + img.naturalWidth * m.res, y1: m.oy + img.naturalHeight * m.res };
+  let xs = [], ys = [];
+  for (const r of Object.values(S.robots)) {
+    (r.area || []).forEach(p => { xs.push(p[0]); ys.push(p[1]); });
+    if (r.pose) { xs.push(r.pose[0]); ys.push(r.pose[1]); }
+  }
+  if (!xs.length) return { x0: -5, y0: -5, x1: 5, y1: 5 };
+  return { x0: Math.min(...xs) - 1, y0: Math.min(...ys) - 1, x1: Math.max(...xs) + 1, y1: Math.max(...ys) + 1 };
+}
+
+function draw() {
+  const cv = document.getElementById('cv'), g = cv.getContext('2d');
+  const b = bounds();
+  // 11-09: canvas takes the map's own aspect ratio -> no empty bands left/right of the map
+  const asp = (b.x1 - b.x0) / (b.y1 - b.y0), LONG = 1000;
+  const cw = Math.round(asp >= 1 ? LONG : LONG * asp), ch = Math.round(asp >= 1 ? LONG / asp : LONG);
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+  const W = cv.width, H = cv.height;
+  const s = Math.min(W / (b.x1 - b.x0), H / (b.y1 - b.y0));
+  const ox = (W - s * (b.x1 - b.x0)) / 2, oy = (H - s * (b.y1 - b.y0)) / 2;
+  const P = (x, y) => [ox + (x - b.x0) * s, H - oy - (y - b.y0) * s];
+  g.clearRect(0, 0, W, H);
+  if (imgOk && S.map_meta && S.map_meta.res) {
+    const [ax, ay] = P(b.x0, b.y1);
+    g.filter = 'invert(1) brightness(0.62) contrast(1.15)'; g.drawImage(img, ax, ay, (b.x1 - b.x0) * s, (b.y1 - b.y0) * s); g.filter = 'none';
+  }
+  for (const [n, r] of Object.entries(S.robots)) {
+    const c = COLORS[n] || '#444';
+    if (r.area) {
+      g.beginPath(); r.area.forEach((p, i) => { const [x, y] = P(p[0], p[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath();
+      g.fillStyle = c + '22'; g.fill(); g.strokeStyle = c; g.lineWidth = 2; g.stroke();
+      const cx = r.area.reduce((a, p) => a + p[0], 0) / r.area.length, cy = r.area.reduce((a, p) => a + p[1], 0) / r.area.length;
+      const [tx, ty] = P(cx, cy); g.fillStyle = c; g.font = 'bold 14px system-ui'; g.fillText(n + ' 영역', tx - 30, ty);
+    }
+    (r.patrol_points || []).forEach(p => { const [x, y] = P(p[0], p[1]); g.fillStyle = c; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); });
+    if (r.goal) { const [x, y] = P(r.goal[0], r.goal[1]); g.strokeStyle = c; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(x - 6, y - 6); g.lineTo(x + 6, y + 6); g.moveTo(x + 6, y - 6); g.lineTo(x - 6, y + 6); g.stroke(); }
+    if (r.pose) {
+      const [x, y] = P(r.pose[0], r.pose[1]), a = -r.pose[2];
+      g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = c; g.strokeStyle = '#0b0f14'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(14, 0); g.lineTo(-9, 8); g.lineTo(-9, -8); g.closePath(); g.fill(); g.stroke(); g.restore();
+      g.fillStyle = c; g.font = '12px system-ui'; g.fillText(n + ' ' + (MODE_KO[r.mode] || r.mode), x + 12, y - 10);
+    }
+  }
+  // 10-19: what each robot sees right now (small dots in the robot colour)
+  for (const [n, r] of Object.entries(S.robots || {})) {
+    g.fillStyle = n === '1091' ? '#60a5fa' : '#fbbf24';
+    for (const q of (r.seen_live || [])) { const [x, y] = P(q[0], q[1]); g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); }
+  }
+  if (S.person) {
+    // the coordinator's person estimate; faded when it has not been updated for > 3 s
+    const [x, y] = P(S.person[0], S.person[1]), age = S.person_age_s || 0, old = age > 3;
+    g.globalAlpha = old ? 0.35 : 1.0;
+    g.fillStyle = '#f87171'; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill();
+    g.strokeStyle = '#0b0f14'; g.lineWidth = 2; g.stroke();
+    g.globalAlpha = 1.0;
+    g.fillStyle = '#f87171'; g.font = '11px system-ui';
+    g.fillText(old ? `${age.toFixed(0)} s 전` : `${age.toFixed(1)} s`, x + 10, y + 4);
+  }
+}
+
+// 10-20: acquire progress from s3_coord ('moving to the hand-over point (3.1 m)' / 'arrived (1.8 m), looking')
+function acqKo(a) {
+  return esc(a).replace('moving to the hand-over point', '인계 지점으로 이동 중')
+    .replace('arrived', '도착').replace('person seen', '사람 보임').replace('looking', '사람 찾는 중')
+    .replace('no pose', '위치 없음');
+}
+function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function areaCell(r) {
+  const m = r.area_meta || {}, saved = m.saved || [], on = m.on || [];
+  let out = r.area ? `<b>사용 중: ${esc(m.name)}</b> (${r.area.length}개 꼭짓점${m.type === 'speed' && m.speed_percent !== 100 ? ` · <span class="warnc">속도 ${m.speed_percent}% — 100%로 바꾸세요</span>` : ''})`
+                   : `<span class="bad">없음 — 이름이 '${esc(r.zone)}' 로 시작하는 구역을 그리고 [사용]을 켜 주세요</span>`;
+  if (on.length > 1) out += `<br><span class="bad">⚠ [사용]이 켜진 영역 ${on.length}개 — 첫 번째만 씀. 하나만 켜 두세요</span>`;
+  if (saved.length) out += `<br><span class="muted">저장된 영역: ${saved.map(n => esc(n) + (on.includes(n) ? ' ✔' : '')).join(' · ')}</span>`;
+  return out;
+}
+function fmt(v, d = 2) { return v == null ? '–' : (typeof v === 'number' ? v.toFixed(d) : v); }
+
+// 11-09: 로봇 상태 패널 (항목명 | 값 2열, 숫자 고정폭, 상태는 작은 태그)
+const ROBOT_LABEL = { '1091': 'Robot 1 (1091)', '1116': 'Robot 2 (1116)' };
+function tag(text, kind) { return `<span class="tg ${kind || ''}">${esc(text)}</span>`; }
+function robotPanel(n, r) {
+  const sc = r.scanner || {}, b = r.body || {}, p = S.params || {}, locMin = p.loc_min != null ? p.loc_min : 0.3;
+  const port = (r.wmc || '').split(':').pop();
+  const row = (k, v) => `<div class="k">${k}</div><div class="v">${v}</div>`;
+  // 영역
+  const m = r.area_meta || {}, saved = m.saved || [], on = m.on || [];
+  let area = r.area ? esc(m.name) : `<span class="bad">없음</span> <span class="mu">'${esc(r.zone)}…' 구역을 그리고 [사용]</span>`;
+  if (r.area && m.type === 'speed' && m.speed_percent !== 100) area += `<div class="warnc">속도 ${m.speed_percent}% — 100%로 바꾸세요</div>`;
+  if (on.length > 1) area += `<div class="bad">[사용] 켜진 영역 ${on.length}개 — 첫 번째만 사용</div>`;
+  if (saved.length > 1) area += `<div class="mu sm">저장됨: ${saved.map(esc).join(' · ')}</div>`;
+  // 위치·일치도
+  const pose = r.pose ? `<span class="num">x ${fmt(r.pose[0])}&ensp;y ${fmt(r.pose[1])}&ensp;θ ${fmt(r.pose[2])}</span>` : '<span class="mu">–</span>';
+  const loc = r.loc, pct = loc == null ? 0 : Math.max(0, Math.min(1, loc)) * 100, locOk = loc != null && loc >= locMin;
+  const meter = `<span class="meter"><i style="width:${pct.toFixed(0)}%;background:${locOk ? 'var(--ok)' : 'var(--warn)'}"></i>` +
+    `<b style="left:${(locMin * 100).toFixed(0)}%"></b></span><span class="num">${fmt(loc)}</span><span class="mu sm">기준 ${fmt(locMin)}</span>`;
+  // Nav2
+  const nav = `<span class="num">${esc(r.nav || '–')}</span> <span class="mu">· 스택 ${esc(r.stack || '–')}</span>` +
+    (r.nav_ready ? '' : ' ' + tag('준비 안 됨', 'err')) + (r.wmc_err ? `<div class="bad sm">${esc(r.wmc_err)}</div>` : '');
+  // 자세
+  const st = r.steer || '';
+  const stKo = { ok: '바퀴 정렬 완료', already: '바퀴 정렬됨', running: '바퀴 정렬 중', 'not requested': '바퀴 미정렬',
+                 'waiting for the robot': '로봇 응답 대기' }[st] || st;
+  const posture = b.lift_joint == null ? '<span class="bad">관절 상태 없음</span>' :
+    `<div class="tags" style="margin-top:0">${tag(stKo, st === 'ok' || st === 'already' ? 'ok' : '')}${r.posture_ok ? tag('자세준비 완료', 'ok') : tag('자세준비 필요', 'warn')}</div>`;
+  // 추적 프로그램
+  const conn = r.report_age_s != null && r.report_age_s <= 2;
+  const scan = !conn ? '<span class="bad">연결 안 됨</span>' :
+    `<span class="num">${esc(sc.state || '–')}</span><div class="tags">` +
+    (sc.mode_ack === 'track' ? tag('바퀴 제어 중', 'run') : tag('바퀴 대기')) +
+    (sc.locked ? tag(`잠금 ${(sc.target_xy || []).map(v => fmt(v, 1)).join(', ')}`, 'err') : tag('잠금 없음')) +
+    tag(`사람 ${(sc.persons || []).length}명`) + (sc.dry_run ? tag('DRY-RUN', 'warn') : tag('EXECUTE', 'ok')) +
+    (sc.prox_hold ? tag('근접 정지', 'warn') : '') + (sc.escape ? tag('회피', 'warn') : '') + '</div>';
+  return `<section class="rb" style="--rc:${COLORS[n]}">
+    <div class="rb-h"><span class="rb-n">${ROBOT_LABEL[n] || esc(n)}</span>
+      <span class="md md-${r.mode}">${MODE_KO[r.mode] || esc(r.mode)}</span></div>
+    ${r.acquire ? `<div class="rb-acq">${acqKo(r.acquire)}</div>` : ''}
+    <div class="kv">${row('영역', area)}${row('위치', pose)}
+      ${row('자세', posture)}</div>
+  </section>`;
+}
+function render() {
+  const run = document.getElementById('run'), nav = document.getElementById('nav');
+  run.textContent = S.running ? '실행 중' : '정지'; run.className = 'chip ' + (S.running ? 'on' : 'off');
+  nav.textContent = S.nav ? 'Nav2 이동 ON' : 'Nav2 이동 OFF (리허설)'; nav.className = 'chip ' + (S.nav ? 'on' : 'off');
+  document.getElementById('owner').textContent = '담당: ' + (S.owner || '없음');
+  document.getElementById('hand').textContent = '인계 시도 ' + S.handoffs + '회 · 성공 ' + (S.handoffs_ok || 0) + '회' + (S.handoff_pending ? ' (1건 확인 중)' : '');
+  // 11-09: ⓪ 점검 → ① 추적 → ② Nav2 → ③ 자세 → ④ 시작. 앞 단계가 모두 ✔ 여야 다음 버튼이 눌림 (끄기·정지는 항상)
+  const st = stepState(), r1 = st.s0, r2 = r1 && st.s1, r3 = r2 && st.s2, r4 = r3 && st.s3;
+  setBtn('btnCheck', S.precheck_busy ? '⓪ 점검 중…' : '⓪ 점검', !S.precheck_busy, st.s0);
+  if (st.s1) setBtn('btnScan', '① 추적 끄기', !S.running && !st.busy, true, S.running ? '④ 정지 후에 끌 수 있습니다' : '');
+  else setBtn('btnScan', st.busy ? '① 켜는 중…' : '① 추적 켜기', r1 && !st.busy, false, r1 ? '' : '⓪ 점검을 먼저 통과하세요');
+  if (S.nav) setBtn('btnNav', '② Nav2 이동 끄기', true, true);
+  else setBtn('btnNav', '② Nav2 이동 켜기', r2, false, r2 ? '' : '① 두 로봇 추적 프로그램 ✔ 가 먼저');
+  setBtn('btnPose', '③ 자세준비', r3 && !S.running, st.s3, S.running ? '실행 중에는 바꾸지 않음' : r3 ? '' : '② Nav2 이동 켜기가 먼저');
+  { const hb = document.getElementById('btnHoReset'); hb.disabled = !!S.running;
+    hb.title = S.running ? '④ 정지 후에 초기화할 수 있습니다' : '인계 시도·성공 누적 수를 0 으로'; }
+  if (S.running) setBtn('btnRun', '④ 정지', true, true);
+  else setBtn('btnRun', '④ 시작', r4, false, r4 ? '' : '③ 자세준비 두 로봇 ✔ 가 먼저');
+  renderPrep();
+  document.getElementById('robots').innerHTML = Object.entries(S.robots).map(([n, r]) => robotPanel(n, r)).join('');
+  try { renderLive(); } catch (e) { console.error('renderLive', e); }   // 아래 칸 오류가 위 화면을 멈추지 않게
+}
+// 11-10: 요청이 겹치지 않게 (앞 응답이 오기 전엔 다음 요청 안 보냄), 실패해도 직전 화면 유지, 3 s 넘게 응답 없으면 아래 칸 흐리게
+let tickBusy = false, lastOk = Date.now();
+async function tick() {
+  if (tickBusy) return;
+  tickBusy = true;
+  try {
+    try { S = await (await fetch('/s3/state')).json(); lastOk = Date.now(); render(); draw(); } catch (e) { }
+    try { await pullLog(); } catch (e) { }
+  } finally { tickBusy = false; }
+  const stale = Date.now() - lastOk > 3000, lv = document.getElementById('live');
+  lv.classList.toggle('stale', stale);
+  if (stale) document.getElementById('lvRbSub').textContent = '판정 서버 연결 확인 중…';
+}
+setInterval(tick, 500); tick();
+
+// ---- 11-10: 아래 실시간 칸
+// 회차 로그 = 그 회차 judge_events.jsonl 줄 (회차 폴더에 저장되는 것과 같은 줄). 새 줄만 받아 아래에 붙임
+const KST_HMS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+function kstMs(t) { if (t == null) return '--:--:--.---'; const d = new Date(t * 1000); return KST_HMS.format(d) + '.' + String(d.getMilliseconds()).padStart(3, '0'); }
+const LOG_KEEP = 5000;                         // 화면에 남기는 줄 수 (파일에는 전부 저장)
+let logRun = null, logN = 0;
+async function pullLog() {
+  const r = await (await fetch(`/s3/run/log?run=${encodeURIComponent(logRun || '')}&since=${logN}`)).json();
+  const box = document.getElementById('lvLogBox');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 30;   // 위로 올려 보는 중이면 자동 스크롤 안 함
+  if (r.run !== logRun || r.since !== logN) { box.textContent = ''; logRun = r.run; }
+  logN = r.since + r.lines.length;
+  if (r.lines.length) {
+    const empty = box.querySelector('.empty'); if (empty) empty.remove();
+    const frag = document.createDocumentFragment();
+    for (const e of r.lines) {
+      const div = document.createElement('div');
+      div.textContent = `${kstMs(e.t)}  ${String(e.event || '').padEnd(12)}  ${e.detail == null ? '' : e.detail}`;
+      if (e.event === 'handoff') div.className = 'ho';
+      frag.appendChild(div);
+    }
+    box.appendChild(frag);
+    while (box.childElementCount > LOG_KEEP) box.firstElementChild.remove();
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  } else if (!box.childElementCount) {
+    box.innerHTML = `<div class="empty">${r.run ? '아직 로그 없음' : '④ 시작하면 이번 회차 로그가 여기에 실시간으로 뜹니다'}</div>`;
+  }
+  document.getElementById('lvLogSub').textContent = r.run
+    ? `${r.recording ? '● 기록 중 · ' : '정지 · '}${logN}줄 · /home/s3/runs/${r.run}/judge_events.jsonl` : '';
+}
+function renderLive() {
+  const runs = S.runs || {}, L = runs.live || {}, rl = runs.last;
+  // C 로봇 실시간
+  const names = Object.keys(S.robots || {}), R = L.robots || {};
+  const cell = (n, f) => names.map(x => `<td class="n">${f(R[x] || {}, x)}</td>`).join('');
+  const fresh = (v, s) => v && v.age_s != null && v.age_s <= s;
+  const rowsC = [
+    ['위치', o => o.ros && o.ros.amcl ? `(${fmt(o.ros.amcl.x)}, ${fmt(o.ros.amcl.y)})` : '–'],
+    ['방향', o => o.ros && o.ros.amcl && o.ros.amcl.yaw != null ? `${(o.ros.amcl.yaw * 180 / Math.PI).toFixed(0)}°` : '–'],
+    ['실제 속도', o => { const v = o.ros && o.ros.odom; if (!fresh(v, 2) && runs.recording) return '<span class="mu">수신 없음</span>';
+      return v ? `${Math.hypot(v.vx || 0, v.vy || 0).toFixed(2)} m/s · ${fmt(v.wz)} rad/s` : '–'; }],
+    ['명령 속도', o => { const v = o.ros && o.ros.cmd; if (!v) return '–'; if (runs.recording && !fresh(v, 1)) return '<span class="mu">명령 없음</span>';
+      return `${Math.hypot(v.vx || 0, v.vy || 0).toFixed(2)} m/s · ${fmt(v.wz)} rad/s`; }],
+    ['VisionAI 요청', o => { const y = o.visionai; if (!y || y.ms == null) return '<span class="mu">0 req/s</span>';
+      return `${y.rps.toFixed(1)} req/s · ${y.ms.toFixed(0)} ms` + (y.err ? ` · <span class="bad">오류 ${y.err}</span>` : ''); }],
+    ['요청 상태', o => { const y = o.visionai || {}; if (!S.running) return '<span class="mu">–</span>';
+      return y.age_s != null && y.age_s <= 2 ? tag('정상', 'ok') : tag(y.age_s == null ? '요청 없음' : `요청 끊김 ${y.age_s.toFixed(0)} s`, 'err'); }],
+  ];
+  document.getElementById('lvRbBody').innerHTML =
+    `<tr><th></th>${names.map(x => `<th style="color:${COLORS[x] || 'var(--ink)'}">${esc(ROBOT_LABEL[x] || x)}</th>`).join('')}</tr>` +
+    rowsC.map(([k, f]) => `<tr><td class="k">${k}</td>${cell(null, f)}</tr>`).join('');
+  document.getElementById('lvRbSub').textContent = runs.recording ? '위치·속도는 시험 중 수신' : (rl ? '위치·속도는 정지 직전 값' : '위치·속도는 시험 중에만 표시');
+}
+setInterval(() => { img.src = '/s3/map.png?' + Date.now(); }, 30000);
+
+// ---- 11-09: camera panels — latest frame the robot sent to the person VisionAI server (:8011) + its bbox/conf
+// GET http://<this host>:8011/view/<robot> -> {jpeg_b64, detections:[{xyxy,conf,id}], fps(server received), infer_ms, age_s}
+const VIEW = location.protocol + '//' + location.hostname + ':8011/view/';
+const CAM_PERIOD_MS = 150;
+const INTRUDER = '#ef4444';
+function camState(n) { try { return localStorage.getItem('s3cam_' + n); } catch (e) { return null; } }
+function camSave(n, v) { try { localStorage.setItem('s3cam_' + n, v); } catch (e) { } }
+function setOpen(el, open) {
+  el.classList.toggle('open', open);
+  el.querySelector('.tog').textContent = open ? '▾' : '▸';
+}
+function drawCam(el, v, im) {
+  const cv = el.querySelector('canvas'), g = cv.getContext('2d'), c = COLORS[el.dataset.robot] || '#38bdf8';
+  if (cv.width !== v.width || cv.height !== v.height) { cv.width = v.width; cv.height = v.height; }
+  g.drawImage(im, 0, 0, v.width, v.height);
+  const lw = Math.max(2, v.width / 300), fs = Math.max(13, Math.round(v.width / 42));
+  g.font = `bold ${fs}px system-ui`;
+  // 11-09: 침입자(판정 서버가 고른 ByteTrack id)는 어느 로봇이든 빨간 박스, 나머지는 로봇 색
+  const rob = S && S.robots && S.robots[el.dataset.robot];
+  const intr = rob ? rob.intruder_id : null;
+  const dets = (v.detections || []).slice().sort((a, b) => (a.id === intr) - (b.id === intr));   // 빨간 박스를 맨 위에
+  for (const d of dets) {
+    const [x1, y1, x2, y2] = d.xyxy, isIn = intr != null && d.id === intr, col = isIn ? INTRUDER : c;
+    g.strokeStyle = col; g.lineWidth = isIn ? lw * 1.6 : lw; g.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const label = (isIn ? '침입자 · ' : '') + (d.id != null ? 'ID ' + d.id : 'person');   // confidence 표시 삭제
+    const tw = g.measureText(label).width + 8, ty = y1 > fs + 6 ? y1 - fs - 6 : y1;
+    g.fillStyle = col; g.fillRect(x1, ty, tw, fs + 6);
+    g.fillStyle = isIn ? '#ffffff' : '#0b0f14'; g.fillText(label, x1 + 4, ty + fs);
+  }
+}
+function camLoop(el) {
+  const n = el.dataset.robot, note = el.querySelector('.camnote'), stat = el.querySelector('.stat');
+  const im = new Image();
+  async function once() {
+    if (!el.classList.contains('open')) return;
+    try {
+      const r = await fetch(VIEW + n, { cache: 'no-store' });
+      if (r.status === 404) {
+        stat.textContent = '영상 없음';
+        note.textContent = '아직 받은 영상이 없음 — 로봇이 run_scan.sh --s3 로 서버 추론 중일 때 보입니다';
+        return;
+      }
+      const v = await r.json();
+      const stale = v.age_s > 2;
+      const pad = (x, w) => String(x).padStart(w, ' ');      // figure space: 자릿수가 바뀌어도 폭 고정
+      stat.textContent = `사람 ${pad((v.detections || []).length, 2)}명 · 서버 수신 ${pad((stale ? 0 : v.fps).toFixed(1), 4)} fps · 추론 ${pad(v.infer_ms.toFixed(0), 3)} ms`;
+      note.textContent = stale ? `영상 끊김 (${v.age_s < 120 ? v.age_s.toFixed(0) + ' s' : Math.round(v.age_s / 60) + ' 분'} 전 화면) — 로봇이 로컬 추론으로 바뀌었거나 추적 프로그램이 꺼짐` : '';
+      await new Promise((ok, bad) => { im.onload = ok; im.onerror = bad; im.src = 'data:image/jpeg;base64,' + v.jpeg_b64; });
+      drawCam(el, v, im);
+    } catch (e) {
+      stat.textContent = '연결 안 됨';
+      note.textContent = 'VisionAI 서버(:8011)에 연결할 수 없음';
+    }
+  }
+  (async function run() { await once(); setTimeout(run, CAM_PERIOD_MS); })();
+}
+document.querySelectorAll('.cam').forEach(el => {
+  const n = el.dataset.robot;
+  setOpen(el, camState(n) !== 'closed');
+  el.querySelector('.camhead').onclick = () => {
+    const open = !el.classList.contains('open');
+    setOpen(el, open); camSave(n, open ? 'open' : 'closed');
+  };
+  camLoop(el);
+});
+</script>
+</body>
+</html>
